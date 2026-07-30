@@ -39,7 +39,8 @@ import {
   Moon,
   ExternalLink,
   UserPlus,
-  Users
+  Users,
+  ShieldCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -227,6 +228,13 @@ export default function App() {
   const [newUserAccount, setNewUserAccount] = useState<string>('');
   const [addUserError, setAddUserError] = useState<string>('');
   const [userFilterText, setUserFilterText] = useState<string>('');
+  const [requireUserValidation, setRequireUserValidation] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem('require_user_validation');
+      if (stored !== null) return stored === 'true';
+    } catch {}
+    return true; // Mặc định bật kiểm duyệt
+  });
 
   // Redirection Gate State
   const [gatewayUnlocked, setGatewayUnlocked] = useState<boolean>(() => {
@@ -434,6 +442,21 @@ export default function App() {
     });
 
     return () => unsubUserCol();
+  }, []);
+
+  // Listen and sync user validation toggle live from Firebase Firestore
+  useEffect(() => {
+    const unsubAuthConfig = onSnapshot(doc(db, 'settings', 'auth_config'), (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        if (typeof data.requireUserValidation === 'boolean') {
+          setRequireUserValidation(data.requireUserValidation);
+          localStorage.setItem('require_user_validation', String(data.requireUserValidation));
+        }
+      }
+    }, () => {});
+
+    return () => unsubAuthConfig();
   }, []);
 
   // Listen and sync custom exams live from Firebase Firestore
@@ -788,6 +811,17 @@ export default function App() {
     };
   }, [phase]);
 
+  // Admin toggle for account moderation mode
+  const handleToggleUserValidation = async (newValue: boolean) => {
+    setRequireUserValidation(newValue);
+    localStorage.setItem('require_user_validation', String(newValue));
+    try {
+      await setDoc(doc(db, 'settings', 'auth_config'), { requireUserValidation: newValue }, { merge: true });
+    } catch (err) {
+      console.warn('Error saving requireUserValidation to Firestore:', err);
+    }
+  };
+
   // Name entry submission handler with verification against Firestore allowed users list
   const handleNameSubmit = () => {
     const trimmed = tempName.trim();
@@ -795,19 +829,26 @@ export default function App() {
       return;
     }
 
-    // Check if entered name exists in allowedUsers list (case-insensitive & trimmed match)
-    const matchedUser = allowedUsers.find(
-      (u) => u.trim().toLowerCase() === trimmed.toLowerCase()
-    );
+    if (requireUserValidation) {
+      // BẬT kiểm duyệt: Chỉ những user có tên trong danh sách mới được phép vào
+      const matchedUser = allowedUsers.find(
+        (u) => u.trim().toLowerCase() === trimmed.toLowerCase()
+      );
 
-    if (!matchedUser) {
+      if (!matchedUser) {
+        setNameError('');
+        return; // Màn hình giữ nguyên ("đứng yên màn hình", không xuất hiện thông báo lỗi)
+      }
+
       setNameError('');
-      return; // Do not submit or change screen ("đứng yên màn hình", không xuất hiện câu thông báo lỗi)
+      setUserName(matchedUser);
+      setNameSubmitted(true);
+    } else {
+      // TẮT kiểm duyệt: Cho phép tất cả mọi người tự do truy cập làm bài
+      setNameError('');
+      setUserName(trimmed);
+      setNameSubmitted(true);
     }
-
-    setNameError('');
-    setUserName(matchedUser);
-    setNameSubmitted(true);
   };
 
   // Admin function to add a new authorized account to Firestore collection 'user'
@@ -1624,22 +1665,20 @@ export default function App() {
                         
                         <div className="flex items-center gap-2 relative">
                           {userName === 'Admin-AMT' && (
-                            <button
-                              onClick={() => {
-                                setShowAddUserModal(true);
-                                setAddUserError('');
-                                setNewUserAccount('');
-                              }}
-                              className={`px-3 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer ${
-                                isDarkMode 
-                                  ? 'bg-emerald-600/90 hover:bg-emerald-500 text-white' 
-                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                              }`}
-                              title="Thêm tài khoản được phép làm bài"
-                            >
-                              <UserPlus className="w-3.5 h-3.5" />
-                              <span>Thêm TK</span>
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => handleToggleUserValidation(!requireUserValidation)}
+                                className={`px-2.5 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer border ${
+                                  requireUserValidation
+                                    ? isDarkMode ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30' : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                                    : isDarkMode ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30' : 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100'
+                                }`}
+                                title={requireUserValidation ? "Kiểm duyệt: ĐANG BẬT (Bấm để TẮT)" : "Kiểm duyệt: ĐANG TẮT (Bấm để BẬT)"}
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                <span>{requireUserValidation ? 'Kiểm duyệt: BẬT' : 'Kiểm duyệt: TẮT'}</span>
+                              </button>
+                            </div>
                           )}
                           <label className="text-xs font-bold text-slate-400 whitespace-nowrap uppercase">Chọn Bộ đề:</label>
                           
@@ -2752,11 +2791,11 @@ D: Lựa chọn D
             <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-5">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400">
-                  <UserPlus className="w-5 h-5" />
+                  <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-extrabold">Thêm tài khoản được phép</h3>
-                  <p className="text-xs text-slate-400 font-medium">Lưu trực tiếp vào Firestore collection <code className="text-emerald-400 font-mono">user</code></p>
+                  <h3 className="text-lg font-extrabold">Quản lý & Kiểm duyệt tài khoản</h3>
+                  <p className="text-xs text-slate-400 font-medium">Cấu hình chế độ truy cập và danh sách User được phép</p>
                 </div>
               </div>
               <button
@@ -2764,6 +2803,52 @@ D: Lựa chọn D
                 className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Toggle Control for Account Verification / Moderation */}
+            <div className={`p-4 rounded-2xl border mb-5 flex items-center justify-between gap-4 transition-all ${
+              isDarkMode ? 'bg-white/5 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}>
+              <div className="flex items-center gap-3">
+                <div className={`p-2.5 rounded-xl shrink-0 ${
+                  requireUserValidation ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-500'
+                }`}>
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-extrabold flex items-center gap-2">
+                    Kiểm duyệt tài khoản
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold uppercase ${
+                      requireUserValidation 
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
+                        : 'bg-amber-500/20 text-amber-500 border border-amber-500/30'
+                    }`}>
+                      {requireUserValidation ? 'Đang Bật' : 'Đang Tắt'}
+                    </span>
+                  </h4>
+                  <p className="text-xs text-slate-400 mt-0.5 leading-snug">
+                    {requireUserValidation 
+                      ? 'BẬT: Chỉ những User có tên trong danh sách mới được phép truy cập vào làm bài.' 
+                      : 'TẮT: Cho phép tất cả mọi người tự do nhập tên và truy cập vào làm bài.'}
+                  </p>
+                </div>
+              </div>
+
+              {/* iOS style Toggle Switch */}
+              <button
+                type="button"
+                onClick={() => handleToggleUserValidation(!requireUserValidation)}
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  requireUserValidation ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+                title={requireUserValidation ? "Bấm để TẮT kiểm duyệt" : "Bấm để BẬT kiểm duyệt"}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                    requireUserValidation ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
               </button>
             </div>
 
