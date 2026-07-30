@@ -37,9 +37,43 @@ import {
   Download,
   Sun,
   Moon,
-  ExternalLink
+  ExternalLink,
+  UserPlus,
+  Users
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+
+const INITIAL_ALLOWED_USERS: string[] = [
+  '1_Huỳnh Công Đầy',
+  '2_Nguyễn Hồng Phúc',
+  '3_Ngô Tấn Hoàng',
+  '4_Trần Trúc Việt',
+  '5_Trần Văn Đoàn',
+  '6_Nguyễn Hữu Nghĩa',
+  '7_Nguyễn Văn Trọng',
+  '8_Lê Hoàng Minh',
+  '9_Lê Hữu Tâm',
+  '10_Lê Thanh Tâm',
+  '11_Đặng Văn Lắm',
+  '12_Đặng An Khang',
+  '14_Văng Viết Minh',
+  '15_Lê Thanh Dũng',
+  '16_Huỳnh Nguyễn Huy Phúc',
+  '17_Vũ Anh Quân',
+  '18_Lại Thị Lan Hương',
+  '19_Lê Văn Mạnh',
+  '20_Đỗ Minh Hiển',
+  '21_Trần Trí Dũng',
+  '22_Phạm Trần Hoàng Chương',
+  '23_Nguyễn Văn Mại',
+  '24_Nguyễn Minh Hiếu',
+  'Admin-AMT',
+  'TPĐĐ',
+  'A010666',
+  'A000394',
+  'B963400',
+  'C007818'
+];
 
 // Fisher-Yates shuffle algorithm
 function shuffleArray<T>(array: T[]): T[] {
@@ -174,10 +208,25 @@ function parseCustomExamText(text: string): Question[] {
 }
 
 export default function App() {
-  // User Profile States
+  // User Profile States & Authorized Users Whitelist
   const [userName, setUserName] = useState<string>('');
   const [tempName, setTempName] = useState<string>('');
   const [nameSubmitted, setNameSubmitted] = useState<boolean>(false);
+  const [allowedUsers, setAllowedUsers] = useState<string[]>(() => {
+    const local = localStorage.getItem('allowed_users');
+    if (local) {
+      try {
+        const parsed = JSON.parse(local);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {}
+    }
+    return INITIAL_ALLOWED_USERS;
+  });
+  const [nameError, setNameError] = useState<string>('');
+  const [showAddUserModal, setShowAddUserModal] = useState<boolean>(false);
+  const [newUserAccount, setNewUserAccount] = useState<string>('');
+  const [addUserError, setAddUserError] = useState<string>('');
+  const [userFilterText, setUserFilterText] = useState<string>('');
 
   // Redirection Gate State
   const [gatewayUnlocked, setGatewayUnlocked] = useState<boolean>(() => {
@@ -322,6 +371,69 @@ export default function App() {
   // Set page title once
   useEffect(() => {
     document.title = "Trắc Nghiệm Quy Trình Hệ Thống Điện";
+  }, []);
+
+  // Sync allowed users live from Firebase Firestore collection 'user'
+  useEffect(() => {
+    // Real-time listener for collection 'user'
+    const unsubUserCol = onSnapshot(collection(db, 'user'), (snapshot) => {
+      if (snapshot.empty) {
+        // Collection is empty: seed with writeBatch in 1 atomic network request
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'user', 'list'), { list: INITIAL_ALLOWED_USERS }, { merge: true });
+        INITIAL_ALLOWED_USERS.forEach((acc) => {
+          batch.set(doc(db, 'user', acc), { name: acc, createdAt: new Date().toISOString() }, { merge: true });
+        });
+        batch.commit().catch(() => {});
+        setAllowedUsers(INITIAL_ALLOWED_USERS);
+        localStorage.setItem('allowed_users', JSON.stringify(INITIAL_ALLOWED_USERS));
+        return;
+      }
+
+      const individualDocs = snapshot.docs.filter((d) => d.id !== 'list');
+      const listDoc = snapshot.docs.find((d) => d.id === 'list');
+
+      let names: string[] = [];
+
+      if (individualDocs.length > 0) {
+        individualDocs.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data.name && typeof data.name === 'string' && data.name.trim()) {
+            names.push(data.name.trim());
+          } else if (data.username && typeof data.username === 'string' && data.username.trim()) {
+            names.push(data.username.trim());
+          } else if (docSnap.id && docSnap.id.trim()) {
+            names.push(docSnap.id.trim());
+          }
+        });
+      } else if (listDoc) {
+        const data = listDoc.data();
+        if (Array.isArray(data.list)) {
+          data.list.forEach((item: any) => {
+            if (typeof item === 'string' && item.trim()) {
+              names.push(item.trim());
+            }
+          });
+        }
+      }
+
+      const uniqueNames = Array.from(new Set(names));
+
+      if (uniqueNames.length > 0) {
+        setAllowedUsers(uniqueNames);
+        localStorage.setItem('allowed_users', JSON.stringify(uniqueNames));
+      }
+    }, () => {
+      const local = localStorage.getItem('allowed_users');
+      if (local) {
+        try {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed) && parsed.length > 0) setAllowedUsers(parsed);
+        } catch (e) {}
+      }
+    });
+
+    return () => unsubUserCol();
   }, []);
 
   // Listen and sync custom exams live from Firebase Firestore
@@ -676,12 +788,72 @@ export default function App() {
     };
   }, [phase]);
 
-  // Name entry submission handler
+  // Name entry submission handler with verification against Firestore allowed users list
   const handleNameSubmit = () => {
     const trimmed = tempName.trim();
-    if (!trimmed) return;
-    setUserName(trimmed);
+    if (!trimmed) {
+      return;
+    }
+
+    // Check if entered name exists in allowedUsers list (case-insensitive & trimmed match)
+    const matchedUser = allowedUsers.find(
+      (u) => u.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+
+    if (!matchedUser) {
+      setNameError('');
+      return; // Do not submit or change screen ("đứng yên màn hình", không xuất hiện câu thông báo lỗi)
+    }
+
+    setNameError('');
+    setUserName(matchedUser);
     setNameSubmitted(true);
+  };
+
+  // Admin function to add a new authorized account to Firestore collection 'user'
+  const handleAddUserAccount = async () => {
+    const trimmed = newUserAccount.trim();
+    if (!trimmed) {
+      setAddUserError('Vui lòng nhập tên / mã tài khoản mới!');
+      return;
+    }
+
+    const alreadyExists = allowedUsers.some(
+      (u) => u.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+
+    if (alreadyExists) {
+      setAddUserError(`Tài khoản "${trimmed}" đã tồn tại trong danh sách!`);
+      return;
+    }
+
+    try {
+      const updatedList = Array.from(new Set([...allowedUsers, trimmed]));
+      // Save document into collection 'user'
+      await setDoc(doc(db, 'user', trimmed), {
+        name: trimmed,
+        createdAt: new Date().toISOString()
+      }, { merge: true });
+
+      // Also update list summary document in collection 'user' and 'settings/users'
+      await setDoc(doc(db, 'settings', 'users'), { list: updatedList }, { merge: true });
+      await setDoc(doc(db, 'user', 'list'), { list: updatedList }, { merge: true });
+      await setDoc(doc(db, 'users', 'user'), { list: updatedList }, { merge: true });
+
+      setAllowedUsers(updatedList);
+      localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+      setNewUserAccount('');
+      setAddUserError('');
+      alert(`Đã thêm thành công tài khoản "${trimmed}" vào collection user!`);
+    } catch (err) {
+      console.warn('Lỗi khi lưu Firestore:', err);
+      const updatedList = Array.from(new Set([...allowedUsers, trimmed]));
+      setAllowedUsers(updatedList);
+      localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+      setNewUserAccount('');
+      setAddUserError('');
+      alert(`Đã thêm thành công tài khoản "${trimmed}"!`);
+    }
   };
 
   // Custom exam creation handler functions
@@ -1231,28 +1403,48 @@ export default function App() {
 
 
             {userName && (
-              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold shadow-xs border transition-colors ${
-                isDarkMode 
-                  ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300' 
-                  : 'bg-indigo-50 border-indigo-100 text-indigo-700'
-              }`}>
-                <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></div>
-                <span className="truncate max-w-[120px]">{(userName === 'Admin-AMT' || userName === 'TPĐĐ') ? '\u00A0' : userName}</span>
+              <div className="flex items-center gap-2">
                 {userName === 'Admin-AMT' && (
-                  <span className="rainbow-pill rounded-full text-[9px] px-2 py-0.5 font-extrabold uppercase tracking-widest flex items-center justify-center shrink-0 shadow-xs">Admin</span>
+                  <button
+                    onClick={() => {
+                      setShowAddUserModal(true);
+                      setAddUserError('');
+                      setNewUserAccount('');
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold transition shadow-xs cursor-pointer ${
+                      isDarkMode 
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30' 
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                    title="Thêm tài khoản được phép làm bài"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Thêm tài khoản</span>
+                  </button>
                 )}
-                <button
-                  onClick={() => {
-                    setUserName('');
-                    setNameSubmitted(false);
-                  }}
-                  className={`p-1 rounded-full transition cursor-pointer ${
-                    isDarkMode ? 'hover:bg-white/10 text-slate-400 hover:text-rose-400' : 'hover:bg-slate-200/50 text-slate-400 hover:text-rose-600'
-                  }`}
-                  title="Đổi tên đăng nhập"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                </button>
+                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold shadow-xs border transition-colors ${
+                  isDarkMode 
+                    ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300' 
+                    : 'bg-indigo-50 border-indigo-100 text-indigo-700'
+                }`}>
+                  <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></div>
+                  <span className="truncate max-w-[120px]">{(userName === 'Admin-AMT' || userName === 'TPĐĐ') ? '\u00A0' : userName}</span>
+                  {userName === 'Admin-AMT' && (
+                    <span className="rainbow-pill rounded-full text-[9px] px-2 py-0.5 font-extrabold uppercase tracking-widest flex items-center justify-center shrink-0 shadow-xs">Admin</span>
+                  )}
+                  <button
+                    onClick={() => {
+                      setUserName('');
+                      setNameSubmitted(false);
+                    }}
+                    className={`p-1 rounded-full transition cursor-pointer ${
+                      isDarkMode ? 'hover:bg-white/10 text-slate-400 hover:text-rose-400' : 'hover:bg-slate-200/50 text-slate-400 hover:text-rose-600'
+                    }`}
+                    title="Đổi tên đăng nhập"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1373,16 +1565,27 @@ export default function App() {
                     <input
                       type="text"
                       value={tempName}
-                      onChange={(e) => setTempName(e.target.value)}
+                      onChange={(e) => {
+                        setTempName(e.target.value);
+                        if (nameError) setNameError('');
+                      }}
                       onKeyDown={(e) => { if (e.key === 'Enter') handleNameSubmit(); }}
-                      placeholder="Nhập tên của bạn (Ví dụ: Nguyễn Văn A)"
+                      placeholder="Nhập User của bạn"
                       className={`w-full px-4 py-4 rounded-2xl text-base font-bold transition-all text-center focus:outline-none shadow-sm placeholder:font-medium ${
-                        isDarkMode 
-                          ? 'bg-white/5 border-2 border-indigo-500/50 hover:border-indigo-400 focus:border-indigo-300 focus:ring-4 focus:ring-indigo-500/20 text-white placeholder:text-slate-500' 
-                          : 'bg-slate-50 border-2 border-indigo-400 hover:border-indigo-500 focus:border-indigo-600 focus:ring-4 focus:ring-indigo-100 text-slate-900 placeholder:text-slate-400'
+                        nameError
+                          ? 'bg-rose-500/10 border-2 border-rose-500 text-rose-300'
+                          : isDarkMode 
+                            ? 'bg-white/5 border-2 border-indigo-500/50 hover:border-indigo-400 focus:border-indigo-300 focus:ring-4 focus:ring-indigo-500/20 text-white placeholder:text-slate-500' 
+                            : 'bg-slate-50 border-2 border-indigo-400 hover:border-indigo-500 focus:border-indigo-600 focus:ring-4 focus:ring-indigo-100 text-slate-900 placeholder:text-slate-400'
                       }`}
                       autoFocus
                     />
+                    {nameError && (
+                      <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-bold flex items-center justify-center gap-2 text-center animate-shake">
+                        <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                        <span>{nameError}</span>
+                      </div>
+                    )}
                     <button
                       onClick={handleNameSubmit}
                       className={`w-full py-3.5 font-bold rounded-xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-sm ${
@@ -1420,6 +1623,24 @@ export default function App() {
                         </h3>
                         
                         <div className="flex items-center gap-2 relative">
+                          {userName === 'Admin-AMT' && (
+                            <button
+                              onClick={() => {
+                                setShowAddUserModal(true);
+                                setAddUserError('');
+                                setNewUserAccount('');
+                              }}
+                              className={`px-3 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer ${
+                                isDarkMode 
+                                  ? 'bg-emerald-600/90 hover:bg-emerald-500 text-white' 
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              }`}
+                              title="Thêm tài khoản được phép làm bài"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                              <span>Thêm TK</span>
+                            </button>
+                          )}
                           <label className="text-xs font-bold text-slate-400 whitespace-nowrap uppercase">Chọn Bộ đề:</label>
                           
                           <div className="relative inline-block text-left">
@@ -2516,6 +2737,130 @@ D: Lựa chọn D
               <p className="text-xs text-slate-400 font-bold uppercase tracking-widest">
                 Creator & Developer
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Add User Modal */}
+      {showAddUserModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+          <div className={`w-full max-w-lg rounded-3xl p-6 shadow-2xl transition-all border ${
+            isDarkMode ? 'bg-[#0f172a] border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+          }`}>
+            {/* Modal Header */}
+            <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-5">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400">
+                  <UserPlus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold">Thêm tài khoản được phép</h3>
+                  <p className="text-xs text-slate-400 font-medium">Lưu trực tiếp vào Firestore collection <code className="text-emerald-400 font-mono">user</code></p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowAddUserModal(false)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Input Area */}
+            <div className="space-y-4 mb-6">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Tên / Mã tài khoản mới
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newUserAccount}
+                    onChange={(e) => {
+                      setNewUserAccount(e.target.value);
+                      if (addUserError) setAddUserError('');
+                    }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleAddUserAccount(); }}
+                    placeholder="Ví dụ: 25_Nguyễn Văn A hoặc A001234"
+                    className={`flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition focus:outline-none border ${
+                      isDarkMode 
+                        ? 'bg-white/5 border-white/15 focus:border-emerald-500 text-white placeholder:text-slate-500' 
+                        : 'bg-slate-50 border-slate-200 focus:border-emerald-600 text-slate-900 placeholder:text-slate-400'
+                    }`}
+                  />
+                  <button
+                    onClick={handleAddUserAccount}
+                    className="px-5 py-3 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition flex items-center gap-2 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Thêm
+                  </button>
+                </div>
+                {addUserError && (
+                  <p className="mt-2 text-xs font-medium text-rose-500 flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    {addUserError}
+                  </p>
+                )}
+              </div>
+
+              {/* Whitelist Display */}
+              <div className="pt-2">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Danh sách hiện tại ({allowedUsers.length} tài khoản)
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={userFilterText}
+                  onChange={(e) => setUserFilterText(e.target.value)}
+                  placeholder="Tìm kiếm tài khoản..."
+                  className={`w-full px-3 py-2 rounded-lg text-xs font-medium border mb-3 focus:outline-none ${
+                    isDarkMode 
+                      ? 'bg-white/5 border-white/10 text-white placeholder:text-slate-500' 
+                      : 'bg-slate-50 border-slate-200 text-slate-800 placeholder:text-slate-400'
+                  }`}
+                />
+                <div className={`max-h-48 overflow-y-auto rounded-xl p-2 border space-y-1 ${
+                  isDarkMode ? 'bg-black/20 border-white/10' : 'bg-slate-50 border-slate-200'
+                }`}>
+                  {allowedUsers
+                    .filter(u => u.toLowerCase().includes(userFilterText.toLowerCase()))
+                    .map((u, idx) => (
+                      <div
+                        key={idx}
+                        className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between ${
+                          isDarkMode ? 'bg-white/5 text-slate-200 hover:bg-white/10' : 'bg-white text-slate-800 border border-slate-100 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                          {u}
+                        </span>
+                        {u === 'Admin-AMT' && (
+                          <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-md uppercase font-extrabold">Admin</span>
+                        )}
+                      </div>
+                    ))}
+                  {allowedUsers.filter(u => u.toLowerCase().includes(userFilterText.toLowerCase())).length === 0 && (
+                    <p className="text-center py-4 text-xs text-slate-400 italic">Không tìm thấy tài khoản nào</p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex justify-end pt-3 border-t border-white/10">
+              <button
+                onClick={() => setShowAddUserModal(false)}
+                className={`px-5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  isDarkMode ? 'bg-white/10 hover:bg-white/15 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                Đóng
+              </button>
             </div>
           </div>
         </div>

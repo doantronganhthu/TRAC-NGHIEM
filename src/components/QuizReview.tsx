@@ -451,7 +451,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
     {createPortal(
       <div id="quiz-print-area" className="hidden print:block bg-white text-slate-900 p-8">
         {/* Header matching user template */}
-        <div className="text-center pb-5 mb-6 space-y-2">
+        <div className="text-center pt-8 pb-5 mb-6 space-y-2">
           <h1 className="text-2xl font-extrabold text-slate-900 uppercase tracking-tight">
             KẾT QUẢ KỲ THI
           </h1>

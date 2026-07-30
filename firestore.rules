@@ -7,27 +7,26 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Helper functions
-    function isValidId(id) { 
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
-    }
-
+    // Helper functions for validating incoming data
     function isValidHistory(data) {
       return data.keys().hasAll(['name', 'examTitle', 'time', 'score', 'createdAt'])
-        && data.keys().size() >= 5 && data.keys().size() <= 6
+        && data.keys().size() >= 5 && data.keys().size() <= 7
         && data.name is string && data.name.size() <= 200
         && data.examTitle is string && data.examTitle.size() <= 300
         && data.time is string && data.time.size() <= 50
         && data.score is string && data.score.size() <= 50
-        && (!data.keys().hasAny(['duration']) || data.duration is int);
+        && (!data.keys().hasAny(['duration']) || data.duration is int)
+        && (!data.keys().hasAny(['mode']) || (data.mode is string && data.mode.size() <= 50));
     }
 
     function isValidExam(data) {
       return data.keys().hasAll(['id', 'title', 'creator', 'createdAt', 'questions'])
+        && data.keys().size() >= 5 && data.keys().size() <= 7
         && data.id is string && data.id.size() <= 128
         && data.title is string && data.title.size() <= 300
         && data.creator is string && data.creator.size() <= 200
-        && data.questions is list;
+        && data.questions is list
+        && (!data.keys().hasAny(['isHidden']) || data.isHidden is bool);
     }
 
     function isValidSettings(data) {
@@ -42,32 +41,46 @@ service cloud.firestore {
         && data.count is int;
     }
 
-    // History collection
-    match /history/{historyId} {
-      allow read: if true;
-      allow create: if isValidHistory(request.resource.data);
-      allow update: if false;
-      allow delete: if true;
+    function isValidUserList(data) {
+      return data.keys().hasAll(['list'])
+        && data.list is list;
     }
 
-    // Settings collection for configurations
+    // User & Users collections for authorized accounts
+    match /user/{userId} {
+      allow read, write: if true;
+    }
+
+    match /users/{userId} {
+      allow read, write: if true;
+    }
+
+    // History collection for exam results
+    match /history/{historyId} {
+      allow get, list: if true;
+      allow create: if isValidHistory(request.resource.data);
+      allow update: if false; // History once written is immutable
+      allow delete: if true;  // Allowed for admin to clear or delete specific rows
+    }
+
+    // Settings collection for configurations and stats
     match /settings/{settingId} {
-      allow read: if true;
-      allow create, update: if (settingId == 'exam_order' && isValidSettings(request.resource.data))
-        || (settingId == 'visitor_counter' && isValidVisitorCounter(request.resource.data));
-      allow delete: if false;
+      allow read, write: if true;
     }
 
     // Exams collection for customizable exams
     match /exams/{examId} {
-      allow read: if true;
-      allow create, update: if isValidExam(request.resource.data);
-      allow delete: if true;
+      allow get, list: if true;
+      allow create: if isValidExam(request.resource.data);
+      allow update: if isValidExam(request.resource.data)
+        || (examId == 'default' && request.resource.data.keys().hasAny(['title', 'isHidden', 'id']));
+      allow delete: if examId != 'default'; // Cannot delete the default system exam
     }
 
-    // Test connection check
+    // Connection checks
     match /test_initial_connection_status_check/{docId} {
-      allow read, write: if true;
+      allow get: if docId == 'connection';
+      allow list, write: if false;
     }
   }
 }

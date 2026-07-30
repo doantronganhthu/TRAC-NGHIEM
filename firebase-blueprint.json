@@ -88,6 +88,18 @@
         }
       },
       "required": ["count"]
+    },
+    "AllowedUsers": {
+      "title": "AllowedUsers",
+      "description": "Danh sách các tài khoản/tên người dùng được phép đăng nhập làm bài",
+      "type": "object",
+      "properties": {
+        "list": {
+          "type": "array",
+          "description": "Mảng danh sách các tên tài khoản"
+        }
+      },
+      "required": ["list"]
     }
   },
   "firestore": {
@@ -106,6 +118,14 @@
     "settings/visitor_counter": {
       "schema": "VisitorCounter",
       "description": "Số lượt truy cập tích lũy của trang web"
+    },
+    "user/{userId}": {
+      "schema": "AllowedUsers",
+      "description": "Collection user chứa tài khoản được phép làm bài"
+    },
+    "users/{userId}": {
+      "schema": "AllowedUsers",
+      "description": "Document chứa danh sách tài khoản được phép làm bài"
     }
   }
 }
