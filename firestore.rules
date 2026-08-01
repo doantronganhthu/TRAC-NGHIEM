@@ -46,12 +46,8 @@ service cloud.firestore {
         && data.list is list;
     }
 
-    // User & Users collections for authorized accounts
+    // User collection for authorized accounts
     match /user/{userId} {
-      allow read, write: if true;
-    }
-
-    match /users/{userId} {
       allow read, write: if true;
     }
 

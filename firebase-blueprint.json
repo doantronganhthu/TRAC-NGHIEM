@@ -122,10 +122,6 @@
     "user/{userId}": {
       "schema": "AllowedUsers",
       "description": "Collection user chứa tài khoản được phép làm bài"
-    },
-    "users/{userId}": {
-      "schema": "AllowedUsers",
-      "description": "Document chứa danh sách tài khoản được phép làm bài"
     }
   }
 }

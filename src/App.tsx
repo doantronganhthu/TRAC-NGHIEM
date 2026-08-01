@@ -305,8 +305,8 @@ export default function App() {
   const [isCustomTarget, setIsCustomTarget] = useState<boolean>(false);
   const [customInputText, setCustomInputText] = useState<string>('');
   const [quizMode, setQuizMode] = useState<QuizMode>('exam');
-  const [shuffleOptionsRule, setShuffleOptionsRule] = useState<boolean>(false);
-  const [shuffleQuestionsRule, setShuffleQuestionsRule] = useState<boolean>(false);
+  const [shuffleOptionsRule, setShuffleOptionsRule] = useState<boolean>(true);
+  const [shuffleQuestionsRule, setShuffleQuestionsRule] = useState<boolean>(true);
 
   // Core Quiz State
   const [examQuestions, setExamQuestions] = useState<ExamQuestion[]>([]);
@@ -876,10 +876,8 @@ export default function App() {
         createdAt: new Date().toISOString()
       }, { merge: true });
 
-      // Also update list summary document in collection 'user' and 'settings/users'
-      await setDoc(doc(db, 'settings', 'users'), { list: updatedList }, { merge: true });
+      // Also update list summary document in collection 'user'
       await setDoc(doc(db, 'user', 'list'), { list: updatedList }, { merge: true });
-      await setDoc(doc(db, 'users', 'user'), { list: updatedList }, { merge: true });
 
       setAllowedUsers(updatedList);
       localStorage.setItem('allowed_users', JSON.stringify(updatedList));
@@ -1891,6 +1889,8 @@ export default function App() {
                               setQuizMode('exam');
                               setIsCustomTarget(false);
                               setTargetCount(10);
+                              setShuffleQuestionsRule(true);
+                              setShuffleOptionsRule(true);
                             }}
                             className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-center gap-1.5 h-full min-h-[90px] ${
                               quizMode === 'exam'
@@ -1906,6 +1906,8 @@ export default function App() {
                             onClick={() => {
                               setQuizMode('practice');
                               setIsCustomTarget(true);
+                              setShuffleQuestionsRule(false);
+                              setShuffleOptionsRule(false);
                             }}
                             className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-center gap-1.5 h-full min-h-[90px] ${
                               quizMode === 'practice'
@@ -2121,37 +2123,75 @@ export default function App() {
                       <h4 className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Tùy chọn xáo trộn nâng cao</h4>
                       
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label className={`flex items-center gap-2.5 p-2.5 sm:p-3 rounded-xl border cursor-pointer transition ${
-                          isDarkMode 
-                            ? 'bg-white/[0.02] border-white/10 hover:border-indigo-500 hover:bg-white/[0.04]' 
-                            : 'bg-slate-50/50 border-slate-100 hover:bg-white hover:border-indigo-600'
+                        <label className={`relative overflow-hidden flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all duration-300 ${
+                          shuffleQuestionsRule
+                            ? isDarkMode
+                              ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-lg shadow-indigo-500/15 shuffle-box-active ring-1 ring-indigo-500/50'
+                              : 'bg-indigo-50 border-indigo-600 text-indigo-950 shadow-md shadow-indigo-500/10 shuffle-box-active ring-1 ring-indigo-400'
+                            : isDarkMode
+                              ? 'bg-white/[0.02] border-white/10 text-slate-300 hover:border-indigo-500/50 hover:bg-white/[0.04]'
+                              : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:bg-white hover:border-indigo-600'
                         }`}>
+                          {shuffleQuestionsRule && (
+                            <div className="absolute inset-0 bg-gradient-to-r from-indigo-500/15 via-indigo-500/5 to-transparent pointer-events-none shuffle-wave-bg" />
+                          )}
                           <input
                             type="checkbox"
                             checked={shuffleQuestionsRule}
                             onChange={(e) => setShuffleQuestionsRule(e.target.checked)}
-                            className="w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer"
+                            className="relative z-10 w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
                           />
-                          <div>
-                            <span className={`text-xs sm:text-sm font-semibold block ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>Xáo trộn thứ tự các câu hỏi</span>
-                            <p className="text-[9px] text-slate-400 font-medium">Chọn ngẫu nhiên câu hỏi từ ngân hàng đề</p>
+                          <div className="relative z-10 min-w-0 flex-1">
+                            <span className={`text-xs sm:text-sm font-bold block leading-snug ${
+                              shuffleQuestionsRule
+                                ? isDarkMode ? 'text-indigo-200' : 'text-indigo-900'
+                                : isDarkMode ? 'text-slate-200' : 'text-slate-800'
+                            }`}>
+                              Xáo trộn thứ tự các câu hỏi
+                            </span>
+                            <p className={`text-[9px] font-medium leading-tight mt-0.5 ${
+                              shuffleQuestionsRule
+                                ? isDarkMode ? 'text-indigo-300/80' : 'text-indigo-700/80'
+                                : 'text-slate-400'
+                            }`}>
+                              Chọn ngẫu nhiên câu hỏi từ ngân hàng đề
+                            </p>
                           </div>
                         </label>
 
-                        <label className={`flex items-center gap-2.5 p-2.5 sm:p-3 rounded-xl border cursor-pointer transition ${
-                          isDarkMode 
-                            ? 'bg-white/[0.02] border-white/10 hover:border-indigo-500 hover:bg-white/[0.04]' 
-                            : 'bg-slate-50/50 border-slate-100 hover:bg-white hover:border-indigo-600'
+                        <label className={`relative overflow-hidden flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all duration-300 ${
+                          shuffleOptionsRule
+                            ? isDarkMode
+                              ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-lg shadow-indigo-500/15 shuffle-box-active ring-1 ring-indigo-500/50'
+                              : 'bg-indigo-50 border-indigo-600 text-indigo-950 shadow-md shadow-indigo-500/10 shuffle-box-active ring-1 ring-indigo-400'
+                            : isDarkMode
+                              ? 'bg-white/[0.02] border-white/10 text-slate-300 hover:border-indigo-500/50 hover:bg-white/[0.04]'
+                              : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:bg-white hover:border-indigo-600'
                         }`}>
+                          {shuffleOptionsRule && (
+                            <div className="absolute inset-0 bg-gradient-to-r from-indigo-500/15 via-indigo-500/5 to-transparent pointer-events-none shuffle-wave-bg" />
+                          )}
                           <input
                             type="checkbox"
                             checked={shuffleOptionsRule}
                             onChange={(e) => setShuffleOptionsRule(e.target.checked)}
-                            className="w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer"
+                            className="relative z-10 w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
                           />
-                          <div>
-                            <span className={`text-xs sm:text-sm font-semibold block ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>Xáo trộn 4 đáp án lựa chọn</span>
-                            <p className="text-[9px] text-slate-400 font-medium">Thứ tự A, B, C, D thay đổi ngẫu nhiên</p>
+                          <div className="relative z-10 min-w-0 flex-1">
+                            <span className={`text-xs sm:text-sm font-bold block leading-snug ${
+                              shuffleOptionsRule
+                                ? isDarkMode ? 'text-indigo-200' : 'text-indigo-900'
+                                : isDarkMode ? 'text-slate-200' : 'text-slate-800'
+                            }`}>
+                              Xáo trộn 4 đáp án lựa chọn
+                            </span>
+                            <p className={`text-[9px] font-medium leading-tight mt-0.5 ${
+                              shuffleOptionsRule
+                                ? isDarkMode ? 'text-indigo-300/80' : 'text-indigo-700/80'
+                                : 'text-slate-400'
+                            }`}>
+                              Thứ tự A, B, C, D thay đổi ngẫu nhiên
+                            </p>
                           </div>
                         </label>
                       </div>

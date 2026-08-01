@@ -61,17 +61,13 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   let feedbackDesc = '';
   let feedbackColor = '';
 
-  if (scorePercent === 100) {
-    feedbackTitle = 'Thật xuất sắc!';
-    feedbackDesc = 'Bạn quả là một Thiên tài!';
-    feedbackColor = isDarkMode ? 'text-emerald-300 bg-emerald-500/20 border border-emerald-500/30' : 'text-emerald-700 bg-emerald-50';
-  } else if (scorePercent >= 80) {
+  if (scorePercent >= 80) {
     feedbackTitle = 'Làm tốt lắm!';
     feedbackDesc = 'Bạn đã vượt qua kỳ thi này!';
-    feedbackColor = isDarkMode ? 'text-indigo-300 bg-indigo-500/20 border border-indigo-500/30' : 'text-indigo-700 bg-indigo-50';
+    feedbackColor = isDarkMode ? 'text-emerald-300 bg-emerald-500/20 border border-emerald-500/30' : 'text-emerald-700 bg-emerald-50';
   } else {
     feedbackTitle = 'Cố gắng lên!';
-    feedbackDesc = 'Bạn sẽ làm tốt hơn ở lần sau!';
+    feedbackDesc = 'Bạn đã bị trượt kỳ thi này!';
     feedbackColor = isDarkMode ? 'text-rose-300 bg-rose-500/20 border border-rose-500/30' : 'text-rose-600 bg-rose-50';
   }
 
@@ -491,7 +487,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
               <span className="text-xl font-extrabold font-mono text-slate-800">
                 {scorePercent}%
               </span>
-              <p className="text-[8px] font-bold uppercase tracking-wider text-slate-500">Đạt</p>
+              <p className="text-[8px] font-bold uppercase tracking-wider text-slate-500">HOÀN THÀNH</p>
             </div>
           </div>
 
