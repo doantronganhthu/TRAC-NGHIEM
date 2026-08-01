@@ -40,7 +40,9 @@ import {
   ExternalLink,
   UserPlus,
   Users,
-  ShieldCheck
+  ShieldCheck,
+  Pencil,
+  Check
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -228,6 +230,19 @@ export default function App() {
   const [newUserAccount, setNewUserAccount] = useState<string>('');
   const [addUserError, setAddUserError] = useState<string>('');
   const [userFilterText, setUserFilterText] = useState<string>('');
+  const [editingUser, setEditingUser] = useState<string | null>(null);
+  const [editUserValue, setEditUserValue] = useState<string>('');
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    onConfirm: () => {},
+  });
   const [requireUserValidation, setRequireUserValidation] = useState<boolean>(() => {
     try {
       const stored = localStorage.getItem('require_user_validation');
@@ -386,15 +401,6 @@ export default function App() {
     // Real-time listener for collection 'user'
     const unsubUserCol = onSnapshot(collection(db, 'user'), (snapshot) => {
       if (snapshot.empty) {
-        // Collection is empty: seed with writeBatch in 1 atomic network request
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'user', 'list'), { list: INITIAL_ALLOWED_USERS }, { merge: true });
-        INITIAL_ALLOWED_USERS.forEach((acc) => {
-          batch.set(doc(db, 'user', acc), { name: acc, createdAt: new Date().toISOString() }, { merge: true });
-        });
-        batch.commit().catch(() => {});
-        setAllowedUsers(INITIAL_ALLOWED_USERS);
-        localStorage.setItem('allowed_users', JSON.stringify(INITIAL_ALLOWED_USERS));
         return;
       }
 
@@ -406,19 +412,16 @@ export default function App() {
       if (individualDocs.length > 0) {
         individualDocs.forEach((docSnap) => {
           const data = docSnap.data();
-          if (data.name && typeof data.name === 'string' && data.name.trim()) {
-            names.push(data.name.trim());
-          } else if (data.username && typeof data.username === 'string' && data.username.trim()) {
-            names.push(data.username.trim());
-          } else if (docSnap.id && docSnap.id.trim()) {
-            names.push(docSnap.id.trim());
+          const nameVal = (data.name || data.username || docSnap.id || '').trim();
+          if (nameVal && nameVal !== 'list') {
+            names.push(nameVal);
           }
         });
-      } else if (listDoc) {
+      } else if (listDoc && listDoc.exists()) {
         const data = listDoc.data();
         if (Array.isArray(data.list)) {
           data.list.forEach((item: any) => {
-            if (typeof item === 'string' && item.trim()) {
+            if (typeof item === 'string' && item.trim() && item.trim() !== 'list') {
               names.push(item.trim());
             }
           });
@@ -431,7 +434,8 @@ export default function App() {
         setAllowedUsers(uniqueNames);
         localStorage.setItem('allowed_users', JSON.stringify(uniqueNames));
       }
-    }, () => {
+    }, (err) => {
+      console.warn("Firestore subscription warning:", err);
       const local = localStorage.getItem('allowed_users');
       if (local) {
         try {
@@ -811,15 +815,39 @@ export default function App() {
     };
   }, [phase]);
 
-  // Admin toggle for account moderation mode
-  const handleToggleUserValidation = async (newValue: boolean) => {
-    setRequireUserValidation(newValue);
-    localStorage.setItem('require_user_validation', String(newValue));
-    try {
-      await setDoc(doc(db, 'settings', 'auth_config'), { requireUserValidation: newValue }, { merge: true });
-    } catch (err) {
-      console.warn('Error saving requireUserValidation to Firestore:', err);
-    }
+  // Helper to trigger confirmation modal dialog
+  const askConfirmation = (title: string, message: string, action: () => void) => {
+    setConfirmModal({
+      isOpen: true,
+      title,
+      message,
+      onConfirm: () => {
+        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        action();
+      }
+    });
+  };
+
+  // Admin toggle for account moderation mode with confirmation dialog
+  const handleToggleUserValidation = (newValue: boolean) => {
+    const statusText = newValue ? 'BẬT' : 'TẮT';
+    askConfirmation(
+      "Xác nhận thay đổi chế độ kiểm duyệt",
+      `Bạn có chắc chắn muốn ${statusText} chế độ kiểm duyệt tài khoản không? ${
+        newValue 
+          ? 'Khi BẬT: Chỉ những user có tên trong danh sách mới được phép truy cập làm bài.' 
+          : 'Khi TẮT: Tất cả mọi người có thể tự do nhập tên và làm bài.'
+      }`,
+      async () => {
+        setRequireUserValidation(newValue);
+        localStorage.setItem('require_user_validation', String(newValue));
+        try {
+          await setDoc(doc(db, 'settings', 'auth_config'), { requireUserValidation: newValue }, { merge: true });
+        } catch (err) {
+          console.warn('Error saving requireUserValidation to Firestore:', err);
+        }
+      }
+    );
   };
 
   // Name entry submission handler with verification against Firestore allowed users list
@@ -851,8 +879,8 @@ export default function App() {
     }
   };
 
-  // Admin function to add a new authorized account to Firestore collection 'user'
-  const handleAddUserAccount = async () => {
+  // Admin function to add a new authorized account to Firestore with confirmation dialog
+  const handleAddUserAccount = () => {
     const trimmed = newUserAccount.trim();
     if (!trimmed) {
       setAddUserError('Vui lòng nhập tên / mã tài khoản mới!');
@@ -868,31 +896,119 @@ export default function App() {
       return;
     }
 
-    try {
-      const updatedList = Array.from(new Set([...allowedUsers, trimmed]));
-      // Save document into collection 'user'
-      await setDoc(doc(db, 'user', trimmed), {
-        name: trimmed,
-        createdAt: new Date().toISOString()
-      }, { merge: true });
+    askConfirmation(
+      "Xác nhận thêm tài khoản",
+      `Bạn có chắc chắn muốn thêm tài khoản "${trimmed}" vào danh sách được phép làm bài không?`,
+      async () => {
+        try {
+          const updatedList = Array.from(new Set([...allowedUsers, trimmed]));
+          // Save document into collection 'user'
+          await setDoc(doc(db, 'user', trimmed), {
+            name: trimmed,
+            createdAt: new Date().toISOString()
+          }, { merge: true });
 
-      // Also update list summary document in collection 'user'
-      await setDoc(doc(db, 'user', 'list'), { list: updatedList }, { merge: true });
+          // Also update list summary document in collection 'user'
+          await setDoc(doc(db, 'user', 'list'), { list: updatedList }, { merge: true });
 
-      setAllowedUsers(updatedList);
-      localStorage.setItem('allowed_users', JSON.stringify(updatedList));
-      setNewUserAccount('');
-      setAddUserError('');
-      alert(`Đã thêm thành công tài khoản "${trimmed}" vào collection user!`);
-    } catch (err) {
-      console.warn('Lỗi khi lưu Firestore:', err);
-      const updatedList = Array.from(new Set([...allowedUsers, trimmed]));
-      setAllowedUsers(updatedList);
-      localStorage.setItem('allowed_users', JSON.stringify(updatedList));
-      setNewUserAccount('');
-      setAddUserError('');
-      alert(`Đã thêm thành công tài khoản "${trimmed}"!`);
+          setAllowedUsers(updatedList);
+          localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+          setNewUserAccount('');
+          setAddUserError('');
+        } catch (err) {
+          console.warn('Lỗi khi lưu Firestore:', err);
+          const updatedList = Array.from(new Set([...allowedUsers, trimmed]));
+          setAllowedUsers(updatedList);
+          localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+          setNewUserAccount('');
+          setAddUserError('');
+        }
+      }
+    );
+  };
+
+  // Admin function to delete an authorized account from Firestore with confirmation dialog
+  const handleDeleteUser = (userToDelete: string) => {
+    if (userToDelete === 'Admin-AMT') {
+      alert('Không thể xóa tài khoản Quản trị viên hệ thống (Admin-AMT)!');
+      return;
     }
+
+    askConfirmation(
+      "Xác nhận xóa tài khoản",
+      `Bạn có chắc chắn muốn xóa tài khoản "${userToDelete}" khỏi danh sách được phép làm bài? Thay đổi này sẽ được đồng bộ ngay lập tức và không bị quay lại cái cũ.`,
+      async () => {
+        try {
+          // Delete individual doc from Firestore
+          await deleteDoc(doc(db, 'user', userToDelete));
+
+          const updatedList = allowedUsers.filter((u) => u !== userToDelete);
+
+          // Also update list summary document in collection 'user'
+          await setDoc(doc(db, 'user', 'list'), { list: updatedList }, { merge: true });
+
+          setAllowedUsers(updatedList);
+          localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+        } catch (err) {
+          console.warn('Lỗi khi xóa khỏi Firestore:', err);
+          const updatedList = allowedUsers.filter((u) => u !== userToDelete);
+          setAllowedUsers(updatedList);
+          localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+        }
+      }
+    );
+  };
+
+  // Admin function to rename/edit an authorized account in Firestore with confirmation dialog
+  const handleSaveEditUser = (oldName: string) => {
+    const trimmed = editUserValue.trim();
+    if (!trimmed) {
+      alert('Tên tài khoản mới không được để trống!');
+      return;
+    }
+    if (trimmed === oldName) {
+      setEditingUser(null);
+      return;
+    }
+
+    const alreadyExists = allowedUsers.some(
+      (u) => u.toLowerCase() === trimmed.toLowerCase() && u !== oldName
+    );
+    if (alreadyExists) {
+      alert(`Tài khoản "${trimmed}" đã tồn tại trong hệ thống!`);
+      return;
+    }
+
+    askConfirmation(
+      "Xác nhận thay đổi tên tài khoản",
+      `Bạn có chắc chắn muốn đổi tên tài khoản "${oldName}" thành "${trimmed}" không? Mọi thay đổi sẽ được cập nhật đồng bộ vĩnh viễn trên Firebase.`,
+      async () => {
+        try {
+          // Delete old doc
+          await deleteDoc(doc(db, 'user', oldName));
+          // Create new doc
+          await setDoc(doc(db, 'user', trimmed), {
+            name: trimmed,
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+
+          const updatedList = allowedUsers.map((u) => (u === oldName ? trimmed : u));
+          await setDoc(doc(db, 'user', 'list'), { list: updatedList }, { merge: true });
+
+          setAllowedUsers(updatedList);
+          localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+          setEditingUser(null);
+          setEditUserValue('');
+        } catch (err) {
+          console.warn('Lỗi khi cập nhật Firestore:', err);
+          const updatedList = allowedUsers.map((u) => (u === oldName ? trimmed : u));
+          setAllowedUsers(updatedList);
+          localStorage.setItem('allowed_users', JSON.stringify(updatedList));
+          setEditingUser(null);
+          setEditUserValue('');
+        }
+      }
+    );
   };
 
   // Custom exam creation handler functions
@@ -2948,7 +3064,7 @@ D: Lựa chọn D
                       : 'bg-slate-50 border-slate-200 text-slate-800 placeholder:text-slate-400'
                   }`}
                 />
-                <div className={`max-h-48 overflow-y-auto rounded-xl p-2 border space-y-1 ${
+                <div className={`max-h-56 overflow-y-auto rounded-xl p-2 border space-y-1 ${
                   isDarkMode ? 'bg-black/20 border-white/10' : 'bg-slate-50 border-slate-200'
                 }`}>
                   {allowedUsers
@@ -2956,16 +3072,66 @@ D: Lựa chọn D
                     .map((u, idx) => (
                       <div
                         key={idx}
-                        className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between ${
+                        className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between gap-2 transition ${
                           isDarkMode ? 'bg-white/5 text-slate-200 hover:bg-white/10' : 'bg-white text-slate-800 border border-slate-100 hover:bg-slate-100'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                          {u}
-                        </span>
-                        {u === 'Admin-AMT' && (
-                          <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-md uppercase font-extrabold">Admin</span>
+                        {editingUser === u ? (
+                          <div className="flex items-center gap-2 flex-1">
+                            <input
+                              type="text"
+                              value={editUserValue}
+                              onChange={(e) => setEditUserValue(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === 'Enter') handleSaveEditUser(u); }}
+                              className={`flex-1 px-2.5 py-1 rounded-md text-xs font-semibold border focus:outline-none ${
+                                isDarkMode ? 'bg-slate-800 border-emerald-500 text-white' : 'bg-white border-emerald-600 text-slate-900'
+                              }`}
+                              autoFocus
+                            />
+                            <button
+                              onClick={() => handleSaveEditUser(u)}
+                              className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer shrink-0"
+                              title="Lưu thay đổi"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => { setEditingUser(null); setEditUserValue(''); }}
+                              className="p-1.5 rounded-md bg-slate-500/20 hover:bg-slate-500/30 text-slate-400 hover:text-white transition cursor-pointer shrink-0"
+                              title="Hủy"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="flex items-center gap-2 truncate min-w-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                              <span className="truncate">{u}</span>
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {u === 'Admin-AMT' ? (
+                                <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-md uppercase font-extrabold">Admin</span>
+                              ) : (
+                                <>
+                                  <button
+                                    onClick={() => { setEditingUser(u); setEditUserValue(u); }}
+                                    className="p-1 rounded-md hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-400 transition cursor-pointer"
+                                    title="Đổi tên tài khoản"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteUser(u)}
+                                    className="p-1 rounded-md hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                                    title="Xóa tài khoản khỏi danh sách"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </>
                         )}
                       </div>
                     ))}
@@ -2985,6 +3151,51 @@ D: Lựa chọn D
                 }`}
               >
                 Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Dialog Modal */}
+      {confirmModal.isOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-fadeIn">
+          <div className={`w-full max-w-md p-6 rounded-2xl shadow-2xl border ${
+            isDarkMode ? 'bg-slate-900 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+          }`}>
+            <div className="flex items-start gap-3.5 mb-4">
+              <div className="p-3 rounded-xl bg-amber-500/20 text-amber-500 shrink-0 mt-0.5">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold">{confirmModal.title || "Xác nhận thực hiện"}</h3>
+                <p className="text-xs text-slate-400 font-medium">Bạn có chắc chắn muốn thực hiện thay đổi này không?</p>
+              </div>
+            </div>
+
+            <p className={`text-xs sm:text-sm font-medium mb-6 leading-relaxed p-3 rounded-xl border ${
+              isDarkMode ? 'bg-white/5 border-white/10 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
+            }`}>
+              {confirmModal.message}
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  isDarkMode ? 'bg-white/10 hover:bg-white/15 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                onClick={confirmModal.onConfirm}
+                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                Đồng ý thay đổi
               </button>
             </div>
           </div>
