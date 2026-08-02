@@ -117,4 +117,20 @@
   animation: wave-ring-expand 2.5s infinite ease-in-out;
 }
 
+@keyframes orange-wave-pulse {
+  0% {
+    box-shadow: 0 0 0 0px rgba(249, 115, 22, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(249, 115, 22, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0px rgba(249, 115, 22, 0);
+  }
+}
+
+.orange-ripple-badge {
+  animation: orange-wave-pulse 2s infinite ease-in-out;
+}
+
 

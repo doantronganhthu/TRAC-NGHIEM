@@ -1767,53 +1767,36 @@ export default function App() {
                     <div className={`border-b pb-2.5 space-y-2 transition-colors duration-300 ${
                       isDarkMode ? 'border-white/10' : 'border-slate-100'
                     }`}>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <h3 className={`text-base font-bold flex items-center gap-1.5 transition-colors duration-300 ${
-                          isDarkMode ? 'text-slate-100' : 'text-slate-800'
-                        }`}>
-                          <Layers className={`w-4.5 h-4.5 transition-colors duration-300 ${
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        {/* Left Side: Icon + Orange 'Chọn Bộ đề:' label with wave ripple + Doubled width dropdown */}
+                        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+                          <Layers className={`w-5 h-5 shrink-0 transition-colors duration-300 ${
                             isDarkMode ? 'text-indigo-400' : 'text-indigo-600'
                           }`} />
-                          Tùy chọn
-                        </h3>
-                        
-                        <div className="flex items-center gap-2 relative">
-                          {userName === 'Admin-AMT' && (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                onClick={() => handleToggleUserValidation(!requireUserValidation)}
-                                className={`px-2.5 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer border ${
-                                  requireUserValidation
-                                    ? isDarkMode ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30' : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
-                                    : isDarkMode ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30' : 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100'
-                                }`}
-                                title={requireUserValidation ? "Kiểm duyệt: ĐANG BẬT (Bấm để TẮT)" : "Kiểm duyệt: ĐANG TẮT (Bấm để BẬT)"}
-                              >
-                                <ShieldCheck className="w-3.5 h-3.5" />
-                                <span>{requireUserValidation ? 'Kiểm duyệt: BẬT' : 'Kiểm duyệt: TẮT'}</span>
-                              </button>
-                            </div>
-                          )}
-                          <label className="text-xs font-bold text-slate-400 whitespace-nowrap uppercase">Chọn Bộ đề:</label>
-                          
-                          <div className="relative inline-block text-left">
+
+                          <span className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-extrabold text-xs sm:text-sm text-amber-500 dark:text-amber-400 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 orange-ripple-badge uppercase tracking-wider shrink-0 shadow-xs">
+                            <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping shrink-0" />
+                            Chọn Bộ đề:
+                          </span>
+
+                          <div className="relative inline-block text-left flex-1 min-w-[260px] sm:min-w-[380px] max-w-[500px]">
                             <button
                               onClick={() => setDropdownOpen(!dropdownOpen)}
-                              className={`border text-xs font-bold rounded-xl px-3.5 py-2 focus:outline-none cursor-pointer flex items-center justify-between gap-2 max-w-[220px] transition-all shadow-xs ${
+                              className={`w-full border text-xs sm:text-sm font-bold rounded-xl px-4 py-2.5 focus:outline-none cursor-pointer flex items-center justify-between gap-2 transition-all shadow-xs ${
                                 isDarkMode 
                                   ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/15 text-slate-200 focus:ring-2 focus:ring-indigo-500' 
                                   : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 focus:ring-2 focus:ring-indigo-500'
                               }`}
                               title="Nhấp vào để chọn hoặc sắp xếp kì thi"
                             >
-                              <span className="truncate">{activeExam.title}</span>
-                              <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                              <span className="truncate flex-1 text-left">{activeExam.title}</span>
+                              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
                             </button>
 
                             {dropdownOpen && (
                               <>
                                 <div className="fixed inset-0 z-40" onClick={() => setDropdownOpen(false)} />
-                                <div className={`absolute right-0 mt-2 z-50 min-w-[280px] w-[320px] max-w-[90vw] rounded-2xl shadow-xl p-2 overflow-hidden transition-all duration-300 ${
+                                <div className={`absolute left-0 mt-2 z-50 min-w-[300px] w-full sm:w-[480px] max-w-[92vw] rounded-2xl shadow-xl p-2.5 overflow-hidden transition-all duration-300 ${
                                   isDarkMode 
                                     ? 'bg-[#0f172a] border border-white/10 text-white shadow-[0_12px_40px_rgba(0,0,0,0.5)]' 
                                     : 'bg-white border border-slate-200/80 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.12)]'
@@ -1998,7 +1981,7 @@ export default function App() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 items-stretch">
                       {/* Mode Option Selection */}
                       <div className="flex flex-col justify-between h-full space-y-2">
-                        <label className={`block text-xs font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Chế độ làm bài</label>
+                        <label className="block text-xs font-extrabold uppercase tracking-wider text-emerald-500 dark:text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.25)]">Chế độ làm bài</label>
                         <div className="grid grid-cols-2 gap-3 flex-grow">
                           <button
                             onClick={() => {
@@ -2039,7 +2022,7 @@ export default function App() {
 
                       {/* Limits Parameter */}
                       <div className="flex flex-col justify-between h-full space-y-2">
-                        <label className={`block text-xs font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Số lượng câu hỏi</label>
+                        <label className="block text-xs font-extrabold uppercase tracking-wider text-emerald-500 dark:text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.25)]">Số lượng câu hỏi</label>
                         <div className="grid grid-cols-2 gap-3 flex-grow">
                           {quizMode === 'practice' ? (
                             (() => {
@@ -2236,7 +2219,7 @@ export default function App() {
 
                     {/* Extra detailed Toggles */}
                     <div className={`space-y-2.5 pt-3.5 border-t ${isDarkMode ? 'border-white/10' : 'border-slate-100'}`}>
-                      <h4 className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Tùy chọn xáo trộn nâng cao</h4>
+                      <h4 className="text-[11px] sm:text-xs uppercase tracking-wider text-white font-extrabold drop-shadow-[0_0_10px_rgba(255,255,255,0.4)]">Tùy chọn xáo trộn nâng cao</h4>
                       
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <label className={`relative overflow-hidden flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all duration-300 ${
