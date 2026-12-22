@@ -1,4 +1,12 @@
 {
   "projectId": "trac-nghiem-dta",
-  "appId": "1:104922247226:web:cf41ccda31b540883b0503"
+  "appId": "1:104922247226:web:cf41ccda31b540883b0503",
+  "apiKey": "AIzaSyBDigk06HKsoVCqQCpri8owUjdxmG-2NkU",
+  "authDomain": "trac-nghiem-dta.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-tracnghiem-8dddb69e-5f06-45ff-845c-2f93115a1eb5",
+  "storageBucket": "trac-nghiem-dta.firebasestorage.app",
+  "messagingSenderId": "104922247226",
+  "measurementId": "G-2XSV68EQ30",
+  "oAuthClientId": "104922247226-t4u6vk4tlooitvcgrpsodu8jtjpmp6gi.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

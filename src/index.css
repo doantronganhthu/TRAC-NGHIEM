@@ -1,13 +1,65 @@
-@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Patrick+Hand&family=Mali:wght@400;600;700&family=Itim&family=Dancing+Script:wght@400;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Patrick+Hand&display=swap');
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", monospace;
   --font-serif: "Lora", "Times New Roman", Times, serif;
-  --font-handwritten: "Patrick Hand", "Mali", "Itim", "Dancing Script", cursive;
+  --font-handwritten: "Patrick Hand", cursive;
 }
 
+/* Smooth base defaults and scrollbars */
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.55);
+}
+
+/* Refined ambient grid backdrop */
+.app-grid-pattern {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 25%, black 35%, transparent 90%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 25%, black 35%, transparent 90%);
+}
+
+.dark .app-grid-pattern {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+}
+
+/* Admin rainbow badge */
 @keyframes rainbow-shift {
   0% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
@@ -27,7 +79,7 @@
   background-size: 300% 300%;
   animation: rainbow-shift 4s ease infinite;
   color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .rainbow-pill::after {
@@ -40,10 +92,120 @@
   background: linear-gradient(
     90deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.6) 50%,
+    rgba(255, 255, 255, 0.55) 50%,
     rgba(255, 255, 255, 0) 100%
   );
-  animation: shiny-glow 2s infinite linear;
+  animation: shiny-glow 2.4s infinite linear;
+}
+
+/* Hiệu ứng dợn sóng & nổi bật đổi màu cho Tùy chọn xáo trộn nâng cao */
+@keyframes ripple-wave-box {
+  0% {
+    box-shadow: 0 0 0 0px rgba(99, 102, 241, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(99, 102, 241, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0px rgba(99, 102, 241, 0);
+  }
+}
+
+@keyframes wave-ring-expand {
+  0% {
+    transform: translateX(-10%) scale(0.95);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateX(8%) scale(1.04);
+    opacity: 0.25;
+  }
+  100% {
+    transform: translateX(-10%) scale(0.95);
+    opacity: 0.7;
+  }
+}
+
+.shuffle-box-active {
+  animation: ripple-wave-box 2.2s infinite ease-in-out;
+}
+
+.shuffle-wave-bg {
+  animation: wave-ring-expand 3s infinite ease-in-out;
+}
+
+/* Hiệu ứng dợn sóng cam cho nhãn Chọn Bộ đề */
+@keyframes orange-wave-pulse {
+  0% {
+    box-shadow: 0 0 0 0px rgba(249, 115, 22, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 9px rgba(249, 115, 22, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0px rgba(249, 115, 22, 0);
+  }
+}
+
+.orange-ripple-badge {
+  animation: orange-wave-pulse 2s infinite ease-in-out;
+}
+
+/* Subtle CTA shimmer on hover */
+.btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-shine::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 80%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.btn-shine:hover::before {
+  transform: translateX(120%);
+}
+
+/* Subtle glass card sheen */
+.glass-panel-dark {
+  background: linear-gradient(180deg, rgba(17, 26, 46, 0.82) 0%, rgba(11, 18, 34, 0.88) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 24px 60px -16px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.glass-panel-light {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow:
+    0 20px 50px -20px rgba(15, 23, 42, 0.1),
+    0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .shuffle-box-active,
+  .shuffle-wave-bg,
+  .orange-ripple-badge,
+  .rainbow-pill,
+  .rainbow-pill::after {
+    animation: none !important;
+  }
 }
 
 @media print {
@@ -80,57 +242,3 @@
     break-inside: avoid !important;
   }
 }
-
-/* Hiệu ứng dợn sóng & nổi bật đổi màu cho Tùy chọn xáo trộn nâng cao */
-@keyframes ripple-wave-box {
-  0% {
-    box-shadow: 0 0 0 0px rgba(99, 102, 241, 0.5);
-  }
-  50% {
-    box-shadow: 0 0 0 10px rgba(99, 102, 241, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0px rgba(99, 102, 241, 0);
-  }
-}
-
-@keyframes wave-ring-expand {
-  0% {
-    transform: scale(0.92);
-    opacity: 0.8;
-  }
-  70% {
-    transform: scale(1.06);
-    opacity: 0.15;
-  }
-  100% {
-    transform: scale(0.92);
-    opacity: 0.8;
-  }
-}
-
-.shuffle-box-active {
-  animation: ripple-wave-box 2s infinite ease-in-out;
-}
-
-.shuffle-wave-bg {
-  animation: wave-ring-expand 2.5s infinite ease-in-out;
-}
-
-@keyframes orange-wave-pulse {
-  0% {
-    box-shadow: 0 0 0 0px rgba(249, 115, 22, 0.5);
-  }
-  50% {
-    box-shadow: 0 0 0 10px rgba(249, 115, 22, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0px rgba(249, 115, 22, 0);
-  }
-}
-
-.orange-ripple-badge {
-  animation: orange-wave-pulse 2s infinite ease-in-out;
-}
-
-

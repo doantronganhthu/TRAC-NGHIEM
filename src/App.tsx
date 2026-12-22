@@ -42,7 +42,9 @@ import {
   Users,
   ShieldCheck,
   Pencil,
-  Check
+  Check,
+  FileSpreadsheet,
+  XCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -116,7 +118,45 @@ interface HistoryRecord {
   score: string;
   duration?: number;
   mode?: string;
+  rawTimestamp?: number;
 }
+
+const parseHistoryTimeStr = (timeStr: string): number => {
+  if (!timeStr) return 0;
+  const parts = timeStr.trim().split(' ');
+  if (parts.length >= 1) {
+    const dateParts = parts[0].split('/');
+    if (dateParts.length === 3) {
+      const day = parseInt(dateParts[0], 10);
+      const month = parseInt(dateParts[1], 10) - 1;
+      let year = parseInt(dateParts[2], 10);
+      if (year < 100) year += 2000;
+      let hour = 0;
+      let minute = 0;
+      if (parts[1]) {
+        const timeParts = parts[1].split(':');
+        if (timeParts.length >= 2) {
+          hour = parseInt(timeParts[0], 10) || 0;
+          minute = parseInt(timeParts[1], 10) || 0;
+        }
+      }
+      const d = new Date(year, month, day, hour, minute);
+      if (!isNaN(d.getTime())) return d.getTime();
+    }
+  }
+  return 0;
+};
+
+const getRecordTimestamp = (h: HistoryRecord): number => {
+  if (typeof h.rawTimestamp === 'number' && !isNaN(h.rawTimestamp) && h.rawTimestamp > 0) {
+    return h.rawTimestamp;
+  }
+  return parseHistoryTimeStr(h.time);
+};
+
+const getDaysInMonth = (year: number, month: number): number => {
+  return new Date(year, month, 0).getDate();
+};
 
 // Robust custom exam plain text parser
 function parseCustomExamText(text: string): Question[] {
@@ -292,6 +332,26 @@ export default function App() {
   const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+
+  // Sync Tailwind v4 dark class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDarkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [isDarkMode]);
+
+  // Excel Export Date Range Modal State
+  const todayInit = new Date();
+  const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [exportStartDay, setExportStartDay] = useState<number>(todayInit.getDate());
+  const [exportStartMonth, setExportStartMonth] = useState<number>(todayInit.getMonth() + 1);
+  const [exportStartYear, setExportStartYear] = useState<number>(todayInit.getFullYear());
+  const [exportEndDay, setExportEndDay] = useState<number>(todayInit.getDate());
+  const [exportEndMonth, setExportEndMonth] = useState<number>(todayInit.getMonth() + 1);
+  const [exportEndYear, setExportEndYear] = useState<number>(todayInit.getFullYear());
 
   // Creation Modals & Inputs
   const [showAddExamModal, setShowAddExamModal] = useState<boolean>(false);
@@ -535,6 +595,7 @@ export default function App() {
       snapshot.forEach((docRef) => {
         const data = docRef.data();
         let formattedTime = data.time || '';
+        let rawTimestamp = 0;
         if (data.createdAt) {
           try {
             const createdDate = typeof data.createdAt.toDate === 'function'
@@ -542,10 +603,14 @@ export default function App() {
               : new Date(data.createdAt);
             if (!isNaN(createdDate.getTime())) {
               formattedTime = formatSubmitDateTime(createdDate);
+              rawTimestamp = createdDate.getTime();
             }
           } catch (e) {
             console.error('Error parsing createdAt Date:', e);
           }
+        }
+        if (!rawTimestamp && formattedTime) {
+          rawTimestamp = parseHistoryTimeStr(formattedTime);
         }
         fbHistory.push({
           id: docRef.id,
@@ -554,7 +619,8 @@ export default function App() {
           time: formattedTime,
           score: data.score || '',
           duration: data.duration !== undefined ? Number(data.duration) : undefined,
-          mode: data.mode || 'Thi thử'
+          mode: data.mode || 'Thi thử',
+          rawTimestamp
         });
       });
       setHistory(fbHistory);
@@ -1284,7 +1350,8 @@ export default function App() {
       time: formattedTime,
       score: `${correctCount}/${examQuestions.length}`,
       duration: timeSpent,
-      mode: quizMode === 'exam' ? 'Thi thử' : 'Ôn tập'
+      mode: quizMode === 'exam' ? 'Thi thử' : 'Ôn tập',
+      rawTimestamp: now.getTime()
     };
 
     // Save to Firestore history collection
@@ -1311,26 +1378,103 @@ export default function App() {
     setPhase('result');
   };
 
-  const handleExportData = () => {
-    const parseDateTime = (timeStr: string) => {
-      const parts = timeStr.split(' ');
-      if (parts.length === 2) {
-        const dateParts = parts[0].split('/');
-        const timeParts = parts[1].split(':');
-        if (dateParts.length === 3 && timeParts.length === 2) {
-          const day = parseInt(dateParts[0], 10);
-          const month = parseInt(dateParts[1], 10) - 1;
-          const year = parseInt('20' + dateParts[2], 10);
-          const hour = parseInt(timeParts[0], 10);
-          const minute = parseInt(timeParts[1], 10);
-          return new Date(year, month, day, hour, minute).getTime();
-        }
+  const exportYearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const years = new Set<number>([currentYear - 1, currentYear, currentYear + 1]);
+    history.forEach((h) => {
+      const ts = getRecordTimestamp(h);
+      if (ts > 0) {
+        years.add(new Date(ts).getFullYear());
       }
-      return 0;
-    };
+    });
+    return Array.from(years).sort((a, b) => a - b);
+  }, [history]);
 
-    const sortedHistory = [...history].sort((a, b) => {
-      return parseDateTime(a.time) - parseDateTime(b.time);
+  const setExportRangeFromDates = (start: Date, end: Date) => {
+    setExportStartDay(start.getDate());
+    setExportStartMonth(start.getMonth() + 1);
+    setExportStartYear(start.getFullYear());
+    setExportEndDay(end.getDate());
+    setExportEndMonth(end.getMonth() + 1);
+    setExportEndYear(end.getFullYear());
+  };
+
+  const handleOpenExportModal = () => {
+    const timestamps = history.map(getRecordTimestamp).filter((ts) => ts > 0);
+    if (timestamps.length > 0) {
+      const minDate = new Date(Math.min(...timestamps));
+      const maxDate = new Date(Math.max(...timestamps));
+      setExportRangeFromDates(minDate, maxDate);
+    } else {
+      const now = new Date();
+      setExportRangeFromDates(now, now);
+    }
+    setShowExportModal(true);
+  };
+
+  const applyExportPreset = (preset: 'all' | 'today' | '7days' | '30days' | 'thisMonth') => {
+    const now = new Date();
+    if (preset === 'all') {
+      const timestamps = history.map(getRecordTimestamp).filter((ts) => ts > 0);
+      if (timestamps.length > 0) {
+        setExportRangeFromDates(new Date(Math.min(...timestamps)), new Date(Math.max(...timestamps)));
+      } else {
+        setExportRangeFromDates(now, now);
+      }
+    } else if (preset === 'today') {
+      setExportRangeFromDates(now, now);
+    } else if (preset === '7days') {
+      const start = new Date(now);
+      start.setDate(now.getDate() - 6);
+      setExportRangeFromDates(start, now);
+    } else if (preset === '30days') {
+      const start = new Date(now);
+      start.setDate(now.getDate() - 29);
+      setExportRangeFromDates(start, now);
+    } else if (preset === 'thisMonth') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      setExportRangeFromDates(start, now);
+    }
+  };
+
+  const exportRangeInfo = useMemo(() => {
+    const clampedStartDay = Math.min(exportStartDay, getDaysInMonth(exportStartYear, exportStartMonth));
+    const clampedEndDay = Math.min(exportEndDay, getDaysInMonth(exportEndYear, exportEndMonth));
+    const startTs = new Date(exportStartYear, exportStartMonth - 1, clampedStartDay, 0, 0, 0, 0).getTime();
+    const endTs = new Date(exportEndYear, exportEndMonth - 1, clampedEndDay, 23, 59, 59, 999).getTime();
+    const isInvalidRange = startTs > endTs;
+    const filtered = isInvalidRange
+      ? []
+      : history.filter((h) => {
+          const ts = getRecordTimestamp(h);
+          return ts >= startTs && ts <= endTs;
+        });
+
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const startLabel = `${pad2(clampedStartDay)}/${pad2(exportStartMonth)}/${exportStartYear}`;
+    const endLabel = `${pad2(clampedEndDay)}/${pad2(exportEndMonth)}/${exportEndYear}`;
+    const startFile = `${pad2(clampedStartDay)}-${pad2(exportStartMonth)}-${exportStartYear}`;
+    const endFile = `${pad2(clampedEndDay)}-${pad2(exportEndMonth)}-${exportEndYear}`;
+
+    return {
+      clampedStartDay,
+      clampedEndDay,
+      startTs,
+      endTs,
+      isInvalidRange,
+      filtered,
+      startLabel,
+      endLabel,
+      startFile,
+      endFile
+    };
+  }, [history, exportStartDay, exportStartMonth, exportStartYear, exportEndDay, exportEndMonth, exportEndYear]);
+
+  const handleConfirmExportExcel = () => {
+    if (exportRangeInfo.isInvalidRange || exportRangeInfo.filtered.length === 0) return;
+
+    const sortedHistory = [...exportRangeInfo.filtered].sort((a, b) => {
+      return getRecordTimestamp(a) - getRecordTimestamp(b);
     });
 
     const headers = [
@@ -1396,10 +1540,12 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'Lich_su_nop_bai_hoc_vien.csv');
+    link.setAttribute('download', `Lich_su_nop_bai_${exportRangeInfo.startFile}_den_${exportRangeInfo.endFile}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setShowExportModal(false);
   };
 
   // Format second state counter to readable presentation
@@ -1413,53 +1559,50 @@ export default function App() {
   const answeredCount = Object.keys(userAnswers).length;
 
   const containerStyle = isDarkMode ? {
-    background: `radial-gradient(circle at 20% 10%, rgba(97,218,251,.15), transparent 28%),
-                 radial-gradient(circle at 80% 40%, rgba(120,255,180,.08), transparent 24%),
-                 radial-gradient(circle at 50% 100%, rgba(97,218,251,.08), transparent 35%),
-                 #05070b`,
+    background: `radial-gradient(ellipse 80% 50% at 15% 0%, rgba(56, 189, 248, 0.14), transparent 55%),
+                 radial-gradient(ellipse 70% 50% at 85% 20%, rgba(99, 102, 241, 0.14), transparent 50%),
+                 radial-gradient(ellipse 60% 45% at 50% 100%, rgba(16, 185, 129, 0.08), transparent 55%),
+                 #060b14`,
     color: 'white'
   } : {
-    backgroundColor: '#f1f5f9',
-    color: '#1e293b'
+    background: `radial-gradient(ellipse 80% 45% at 15% 0%, rgba(79, 70, 229, 0.08), transparent 55%),
+                 radial-gradient(ellipse 70% 45% at 85% 15%, rgba(14, 165, 233, 0.08), transparent 50%),
+                 #f4f7fb`,
+    color: '#0f172a'
   };
 
   return (
-    <div 
-      id="quiz-root-wrapper" 
-      className={`min-h-screen flex flex-col font-sans relative overflow-x-hidden transition-all duration-300 ${isDarkMode ? 'text-white' : 'text-slate-900'}`}
+    <div
+      id="quiz-root-wrapper"
+      className={`min-h-screen flex flex-col font-sans relative overflow-x-hidden transition-colors duration-300 ${isDarkMode ? 'text-white' : 'text-slate-900'}`}
       style={containerStyle}
     >
-      {isDarkMode && (
-        <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-          <div className="absolute -top-32 left-[10%] h-[30rem] w-[30rem] rounded-full bg-[radial-gradient(circle,rgba(97,218,251,.18),transparent_70%)] blur-3xl"></div>
-          <div className="absolute bottom-0 right-[5%] h-[32rem] w-[32rem] rounded-full bg-[radial-gradient(circle,rgba(120,255,180,.1),transparent_70%)] blur-3xl"></div>
-          <div 
-            className="absolute inset-0 opacity-[0.25]"
-            style={{
-              backgroundImage: `linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
-                                linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px)`,
-              backgroundSize: '110px 110px',
-              maskImage: 'radial-gradient(circle at center, black 30%, transparent 78%)',
-              WebkitMaskImage: 'radial-gradient(circle at center, black 30%, transparent 78%)'
-            }}
-          />
-        </div>
-      )}
-      
+      {/* Subtle architectural grid & ambient glow */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
+        <div className="absolute inset-0 app-grid-pattern opacity-80" />
+        {isDarkMode && (
+          <>
+            <div className="absolute -top-40 left-[12%] h-[32rem] w-[32rem] rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.14),transparent_68%)] blur-3xl" />
+            <div className="absolute top-[25%] right-[-6%] h-[28rem] w-[28rem] rounded-full bg-[radial-gradient(circle,rgba(99,102,241,0.13),transparent_70%)] blur-3xl" />
+            <div className="absolute -bottom-32 left-[35%] h-[28rem] w-[34rem] rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.09),transparent_70%)] blur-3xl" />
+          </>
+        )}
+      </div>
+
       {/* Upper Navigation Bar */}
-      <header 
-        id="app-global-header" 
-        className={`sticky top-0 z-40 shrink-0 h-16 flex items-center transition-all duration-300 border-b ${
-          isDarkMode 
-            ? 'bg-[#05070b]/85 border-white/10 backdrop-blur-xl shadow-lg' 
-            : 'bg-white border-slate-100 shadow-xs'
+      <header
+        id="app-global-header"
+        className={`sticky top-0 z-40 shrink-0 h-[68px] flex items-center transition-colors duration-300 border-b ${
+          isDarkMode
+            ? 'bg-[#060b14]/80 border-white/[0.08] backdrop-blur-xl shadow-[0_4px_24px_-8px_rgba(0,0,0,0.6)]'
+            : 'bg-white/85 border-slate-200/80 backdrop-blur-xl shadow-[0_2px_16px_-8px_rgba(15,23,42,0.08)]'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 shrink-0">
             {!logo2Error ? (
-              <div className={`w-8 h-8 rounded-lg overflow-hidden border shadow-xs flex items-center justify-center bg-slate-50 transition-colors duration-300 ${
-                isDarkMode ? 'border-white/10 bg-white/5' : 'border-slate-150 bg-slate-50'
+              <div className={`w-10 h-10 rounded-xl overflow-hidden border flex items-center justify-center transition-colors duration-300 shadow-xs ${
+                isDarkMode ? 'border-white/15 bg-white/10' : 'border-slate-200 bg-white'
               }`}>
                 <img
                   src={logo2Img}
@@ -1470,73 +1613,56 @@ export default function App() {
                 />
               </div>
             ) : (
-              <div className="w-8 h-8 bg-indigo-600 rounded-lg text-white flex items-center justify-center font-bold text-sm tracking-tight shadow-xs">
+              <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-blue-600 rounded-xl text-white flex items-center justify-center font-extrabold text-sm tracking-tight shadow-sm">
                 E
               </div>
             )}
             <div className="flex flex-col items-center justify-center text-center font-serif">
-              <p className={`text-[11px] sm:text-[13px] font-normal uppercase tracking-normal leading-tight transition-colors duration-300 ${
-                isDarkMode ? 'text-slate-300' : 'text-slate-800'
+              <p className={`text-[10.5px] sm:text-[12.5px] font-medium uppercase tracking-wide leading-tight transition-colors duration-300 ${
+                isDarkMode ? 'text-slate-300' : 'text-slate-700'
               }`}>
                 CÔNG TY ĐIỆN LỰC AN GIANG
               </p>
-              <p className={`text-xs sm:text-sm font-bold uppercase tracking-normal leading-tight mt-0.5 transition-colors duration-300 ${
+              <p className={`text-[11.5px] sm:text-[13.5px] font-bold uppercase tracking-wide leading-tight mt-0.5 transition-colors duration-300 ${
                 isDarkMode ? 'text-white' : 'text-slate-900'
               }`}>
                 PHÒNG ĐIỀU ĐỘ
               </p>
-              <div className={`w-12 border-b mt-1 transition-colors duration-300 ${
-                isDarkMode ? 'border-indigo-400' : 'border-slate-950'
-              }`}></div>
+              <div className={`w-14 h-[1.5px] mt-1 rounded-full transition-colors duration-300 ${
+                isDarkMode ? 'bg-gradient-to-r from-transparent via-sky-400 to-transparent' : 'bg-gradient-to-r from-transparent via-indigo-600 to-transparent'
+              }`} />
             </div>
           </div>
 
-          <div className="flex items-center gap-6">
-            {/* Dark/Light mode Toggle Switch */}
-            <button
-              onClick={() => setIsDarkMode(!isDarkMode)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer shadow-sm border ${
-                isDarkMode 
-                  ? 'bg-white/[0.06] hover:bg-white/[0.12] text-amber-400 border-white/10 hover:border-white/20' 
-                  : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-150'
-              }`}
-              title={isDarkMode ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
-            >
-              {isDarkMode ? (
-                <>
-                  <Moon className="w-3.5 h-3.5 fill-current text-indigo-350" />
-                  <span>DARK</span>
-                </>
-              ) : (
-                <>
-                  <Sun className="w-3.5 h-3.5 fill-current text-amber-500" />
-                  <span>LIGHT</span>
-                </>
-              )}
-            </button>
-
+          <div className="flex items-center gap-3 sm:gap-5">
             {phase === 'quiz' && (
               <>
                 {/* Progress bar in navbar */}
                 <div className="hidden md:flex flex-col items-end">
-                  <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Tiến độ hoàn thành</span>
-                  <div className="flex items-center gap-3">
-                    <span className={`text-xs font-semibold ${isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>Câu hỏi {currentIndex + 1} / {examQuestions.length}</span>
-                    <div className={`w-40 h-1.5 rounded-full overflow-hidden ${isDarkMode ? 'bg-white/10' : 'bg-slate-100'}`}>
-                      <div 
-                        className="bg-indigo-600 h-full transition-all duration-300" 
+                  <span className={`text-[10px] uppercase tracking-wider font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Tiến độ hoàn thành
+                  </span>
+                  <div className="flex items-center gap-3 mt-0.5">
+                    <span className={`text-xs font-semibold tabular-nums whitespace-nowrap ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
+                      Câu {currentIndex + 1} / {examQuestions.length}
+                    </span>
+                    <div className={`w-36 h-2 rounded-full overflow-hidden ${isDarkMode ? 'bg-white/10' : 'bg-slate-200/80'}`}>
+                      <div
+                        className="bg-gradient-to-r from-indigo-500 to-sky-400 h-full rounded-full transition-all duration-300"
                         style={{ width: `${((currentIndex + 1) / examQuestions.length) * 100}%` }}
-                      ></div>
+                      />
                     </div>
                   </div>
                 </div>
 
-                <div className={`h-8 w-px mx-1 hidden md:block ${isDarkMode ? 'bg-white/10' : 'bg-slate-250'}`}></div>
+                <div className={`h-8 w-px hidden md:block ${isDarkMode ? 'bg-white/10' : 'bg-slate-200'}`} />
 
                 {/* Timer Clock display */}
                 <div id="exam-dashboard-timer" className="flex flex-col items-end">
-                  <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Thời gian làm bài</span>
-                  <span className={`text-lg font-mono font-bold leading-tight ${isDarkMode ? 'text-white' : 'text-slate-700'}`}>
+                  <span className={`hidden sm:block text-[10px] uppercase tracking-wider font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Thời gian
+                  </span>
+                  <span className={`text-base sm:text-lg font-mono font-bold tabular-nums leading-tight ${isDarkMode ? 'text-sky-300' : 'text-indigo-700'}`}>
                     {formatTimerLabel(timeSpent)}
                   </span>
                 </div>
@@ -1544,21 +1670,43 @@ export default function App() {
                 {/* Mobile sidebar toggle button */}
                 <button
                   onClick={() => setSidebarOpen(!sidebarOpen)}
-                  className={`lg:hidden p-2 rounded-xl border transition-colors duration-150 ${
-                    isDarkMode 
-                      ? 'bg-white/5 border-white/10 text-white hover:bg-white/10' 
-                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  className={`lg:hidden p-2 rounded-xl border transition-colors cursor-pointer ${
+                    isDarkMode
+                      ? 'bg-white/5 border-white/10 text-white hover:bg-white/10'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
+                  aria-label="Mở sơ đồ câu hỏi"
                 >
                   <Menu className="w-5 h-5" />
                 </button>
               </>
             )}
-            
 
+            {/* Dark/Light mode Toggle Switch */}
+            <button
+              onClick={() => setIsDarkMode(!isDarkMode)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all duration-200 cursor-pointer border whitespace-nowrap shrink-0 ${
+                isDarkMode
+                  ? 'bg-white/[0.06] hover:bg-white/[0.12] text-amber-300 border-white/10 hover:border-white/20'
+                  : 'bg-slate-100 hover:bg-indigo-50 text-indigo-700 border-slate-200 hover:border-indigo-200'
+              }`}
+              title={isDarkMode ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
+            >
+              {isDarkMode ? (
+                <>
+                  <Moon className="w-3.5 h-3.5 fill-current" />
+                  <span className="hidden sm:inline">Tối</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="w-3.5 h-3.5 fill-current text-amber-500" />
+                  <span className="hidden sm:inline">Sáng</span>
+                </>
+              )}
+            </button>
 
             {userName && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {userName === 'Admin-AMT' && (
                   <button
                     onClick={() => {
@@ -1566,10 +1714,10 @@ export default function App() {
                       setAddUserError('');
                       setNewUserAccount('');
                     }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold transition shadow-xs cursor-pointer ${
-                      isDarkMode 
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30' 
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer whitespace-nowrap border ${
+                      isDarkMode
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                     }`}
                     title="Thêm tài khoản được phép làm bài"
                   >
@@ -1577,23 +1725,23 @@ export default function App() {
                     <span className="hidden sm:inline">Thêm tài khoản</span>
                   </button>
                 )}
-                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold shadow-xs border transition-colors ${
-                  isDarkMode 
-                    ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300' 
-                    : 'bg-indigo-50 border-indigo-100 text-indigo-700'
+                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap ${
+                  isDarkMode
+                    ? 'bg-indigo-500/12 border-indigo-400/25 text-indigo-200'
+                    : 'bg-indigo-50/90 border-indigo-200/80 text-indigo-800'
                 }`}>
-                  <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></div>
-                  <span className="truncate max-w-[120px]">{(userName === 'Admin-AMT' || userName === 'TPĐĐ') ? '\u00A0' : userName}</span>
+                  <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  <span className="truncate max-w-[110px] sm:max-w-[150px]">{(userName === 'Admin-AMT' || userName === 'TPĐĐ') ? '\u00A0' : userName}</span>
                   {userName === 'Admin-AMT' && (
-                    <span className="rainbow-pill rounded-full text-[9px] px-2 py-0.5 font-extrabold uppercase tracking-widest flex items-center justify-center shrink-0 shadow-xs">Admin</span>
+                    <span className="rainbow-pill rounded-md text-[9px] px-2 py-0.5 font-extrabold uppercase tracking-widest flex items-center justify-center shrink-0">Admin</span>
                   )}
                   <button
                     onClick={() => {
                       setUserName('');
                       setNameSubmitted(false);
                     }}
-                    className={`p-1 rounded-full transition cursor-pointer ${
-                      isDarkMode ? 'hover:bg-white/10 text-slate-400 hover:text-rose-400' : 'hover:bg-slate-200/50 text-slate-400 hover:text-rose-600'
+                    className={`p-1 rounded-lg transition cursor-pointer ${
+                      isDarkMode ? 'hover:bg-white/10 text-slate-400 hover:text-rose-400' : 'hover:bg-indigo-100 text-slate-500 hover:text-rose-600'
                     }`}
                     title="Đổi tên đăng nhập"
                   >
@@ -1607,25 +1755,23 @@ export default function App() {
       </header>
 
       {/* Main Content Arena */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 md:py-6 flex flex-col justify-start">
+      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 md:py-8 flex flex-col justify-start">
         <AnimatePresence mode="wait">
-          
+
           {/* Phase 1: Welcome & Intro configuration panel */}
           {phase === 'intro' && (
-            <div className={`w-full flex flex-col items-center ${!nameSubmitted && gatewayUnlocked ? 'pt-4 sm:pt-6 md:pt-8 lg:pt-12 pb-6 gap-6' : 'gap-8'}`}>
+            <div className={`w-full flex flex-col items-center ${!nameSubmitted && gatewayUnlocked ? 'pt-6 sm:pt-10 md:pt-14 pb-10 gap-8' : 'gap-8 pb-12'}`}>
               {!gatewayUnlocked ? (
                 /* Redirection Interstitial Gate */
                 <motion.div
                   key="gateway-screen"
-                  initial={{ opacity: 0, y: 15 }}
+                  initial={{ opacity: 0, y: 16 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -15 }}
+                  exit={{ opacity: 0, y: -16 }}
                   id="gateway-container"
                   className={`relative max-w-xl mx-auto w-full rounded-3xl p-8 sm:p-12 text-center transition-all duration-300 ${
-                    isDarkMode 
-                      ? 'bg-[#0f172a]/65 border border-white/10 backdrop-blur-xl shadow-2xl' 
-                      : 'bg-white shadow-[0_4px_24px_rgba(0,0,0,0.04)] border border-slate-100'
-                  } my-auto min-h-[300px] flex flex-col items-center justify-center`}
+                    isDarkMode ? 'glass-panel-dark text-white' : 'glass-panel-light text-slate-900'
+                  } my-auto min-h-[320px] flex flex-col items-center justify-center`}
                 >
                   {/* Top-right subtle capsule input */}
                   <div className="absolute top-4 right-4">
@@ -1643,8 +1789,8 @@ export default function App() {
                         }
                       }}
                       className={`w-24 h-7 text-center font-mono text-xs rounded-full border outline-none transition-all ${
-                        isDarkMode 
-                          ? 'bg-white/5 border-white/10 text-white focus:border-indigo-500/80 focus:ring-2 focus:ring-indigo-500/20' 
+                        isDarkMode
+                          ? 'bg-white/5 border-white/10 text-white focus:border-indigo-400/80 focus:ring-2 focus:ring-indigo-500/20'
                           : 'bg-slate-50 border-slate-200 text-slate-800 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100'
                       }`}
                       style={{ borderRadius: '9999px' }}
@@ -1652,13 +1798,13 @@ export default function App() {
                   </div>
 
                   {/* Icon / Interstitial Header */}
-                  <div className={`w-14 h-14 rounded-full flex items-center justify-center mb-6 transition-colors duration-300 ${
-                    isDarkMode ? 'bg-indigo-500/10 text-indigo-400' : 'bg-indigo-50 text-indigo-600'
+                  <div className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-6 border transition-colors duration-300 ${
+                    isDarkMode ? 'bg-indigo-500/15 border-indigo-400/25 text-indigo-300' : 'bg-indigo-50 border-indigo-200 text-indigo-600'
                   }`}>
-                    <ExternalLink className="w-6 h-6 animate-pulse" />
+                    <ExternalLink className="w-7 h-7" />
                   </div>
 
-                  <h2 className={`text-lg sm:text-xl font-extrabold tracking-tight mb-4 transition-colors duration-300 ${
+                  <h2 className={`text-xl sm:text-2xl font-extrabold tracking-tight mb-4 transition-colors duration-300 ${
                     isDarkMode ? 'text-white' : 'text-slate-900'
                   }`}>
                     Thông Báo Di Chuyển Trang Web
@@ -1670,13 +1816,13 @@ export default function App() {
                     Trang web đã được chuyển sang link mới --&gt;{' '}
                     <a
                       href="https://tracnghiem-dta.vercel.app/"
-                      className="inline-block font-extrabold text-indigo-500 hover:text-indigo-400 underline transition-all duration-200 hover:scale-[1.01] break-all"
+                      className="inline-block font-extrabold text-sky-400 hover:text-sky-300 underline underline-offset-4 transition-all duration-200 break-all"
                     >
                       https://tracnghiem-dta.vercel.app/
                     </a>
                   </p>
 
-                  <p className="text-xs text-slate-400 font-medium leading-normal max-w-sm">
+                  <p className={`text-xs font-medium leading-normal max-w-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                     Vui lòng nhấn vào liên kết phía trên để tự động chuyển hướng đến hệ thống mới.
                   </p>
                 </motion.div>
@@ -1684,37 +1830,58 @@ export default function App() {
                 <>
                   <motion.div
                     key="intro-screen"
-                    initial={{ opacity: 0, y: 15 }}
+                    initial={{ opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -15 }}
+                    exit={{ opacity: 0, y: -16 }}
+                    transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
                     id="intro-container"
-                    className={`max-w-3xl mx-auto w-full ${!nameSubmitted ? 'space-y-6' : 'space-y-8'}`}
+                    className={`mx-auto w-full ${!nameSubmitted ? 'max-w-2xl space-y-8' : 'max-w-4xl space-y-7'}`}
                   >
-              {/* Premium Title Section */}
-              <div className="text-center space-y-2 py-2 px-2">
-                <span className={`text-base min-[380px]:text-lg sm:text-xl font-extrabold uppercase tracking-widest block leading-normal transition-colors duration-300 ${
-                  isDarkMode ? 'text-slate-400' : 'text-slate-500'
+              {/* Refined Hero Title Section */}
+              <div className="text-center space-y-2.5 px-2">
+                <span className={`text-xs sm:text-sm font-bold uppercase tracking-[0.26em] block transition-colors duration-300 ${
+                  isDarkMode ? 'text-sky-300/80' : 'text-indigo-600/80'
                 }`}>
                   CHƯƠNG TRÌNH
                 </span>
-                <h1 className={`text-lg min-[380px]:text-xl sm:text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight leading-normal max-w-full mx-auto py-1 transition-all duration-300 ${
-                  isDarkMode ? 'text-indigo-400 drop-shadow-[0_0_15px_rgba(129,140,248,0.25)]' : 'text-indigo-600 drop-shadow-xs'
+                <h1 className={`text-2xl min-[380px]:text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight leading-[1.4] pt-3 pb-1 mx-auto text-balance transition-all duration-300 ${
+                  isDarkMode
+                    ? 'bg-gradient-to-r from-white via-sky-200 to-indigo-300 bg-clip-text text-transparent drop-shadow-[0_4px_24px_rgba(99,102,241,0.28)]'
+                    : 'bg-gradient-to-r from-slate-900 via-indigo-800 to-blue-700 bg-clip-text text-transparent'
                 }`}>
                   ÔN LUYỆN TRẮC NGHIỆM
                 </h1>
+                <div className="flex items-center justify-center pt-1">
+                  <div className={`h-[2px] w-20 rounded-full ${
+                    isDarkMode ? 'bg-gradient-to-r from-transparent via-indigo-400 to-transparent' : 'bg-gradient-to-r from-transparent via-indigo-500 to-transparent'
+                  }`} />
+                </div>
               </div>
 
               {!nameSubmitted ? (
                 /* Name collection view */
-                <div className={`rounded-3xl p-5 sm:p-6 space-y-4 text-center transition-all duration-300 ${
-                  isDarkMode 
-                    ? 'bg-[#0f172a]/65 border border-white/10 backdrop-blur-xl shadow-2xl' 
-                    : 'bg-white shadow-[0_4px_24px_rgba(0,0,0,0.04)] border border-slate-100'
-                } max-w-md mx-auto`}>
-                  <div>
-                    <h3 className={`text-base sm:text-lg font-extrabold tracking-wide uppercase transition-colors duration-300 ${
-                      isDarkMode ? 'text-slate-200' : 'text-slate-800'
-                    }`}>Nhập tên thí sinh</h3>
+                <div className={`relative rounded-3xl p-6 sm:p-8 space-y-5 text-center transition-all duration-300 max-w-md mx-auto overflow-hidden ${
+                  isDarkMode ? 'glass-panel-dark text-white' : 'glass-panel-light text-slate-900'
+                }`}>
+                  <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-sky-400 via-indigo-500 to-emerald-400" />
+                  <div className="flex flex-col items-center gap-3 pt-1">
+                    <div className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${
+                      isDarkMode
+                        ? 'bg-indigo-500/15 border-indigo-400/30 text-indigo-300'
+                        : 'bg-indigo-50 border-indigo-200/80 text-indigo-600'
+                    }`}>
+                      <User className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className={`text-lg font-extrabold tracking-wide uppercase transition-colors duration-300 ${
+                        isDarkMode ? 'text-white' : 'text-slate-900'
+                      }`}>
+                        Nhập tên thí sinh
+                      </h3>
+                      <p className={`text-xs mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                        Sử dụng tài khoản được cấp để vào chương trình
+                      </p>
+                    </div>
                   </div>
                   <div className="space-y-4">
                     <input
@@ -1726,30 +1893,30 @@ export default function App() {
                       }}
                       onKeyDown={(e) => { if (e.key === 'Enter') handleNameSubmit(); }}
                       placeholder="Nhập User của bạn"
-                      className={`w-full px-4 py-4 rounded-2xl text-base font-bold transition-all text-center focus:outline-none shadow-sm placeholder:font-medium ${
+                      className={`w-full px-4 py-4 rounded-2xl text-base font-bold transition-all text-center focus:outline-none placeholder:font-medium ${
                         nameError
                           ? 'bg-rose-500/10 border-2 border-rose-500 text-rose-300'
-                          : isDarkMode 
-                            ? 'bg-white/5 border-2 border-indigo-500/50 hover:border-indigo-400 focus:border-indigo-300 focus:ring-4 focus:ring-indigo-500/20 text-white placeholder:text-slate-500' 
-                            : 'bg-slate-50 border-2 border-indigo-400 hover:border-indigo-500 focus:border-indigo-600 focus:ring-4 focus:ring-indigo-100 text-slate-900 placeholder:text-slate-400'
+                          : isDarkMode
+                            ? 'bg-white/[0.05] border border-white/15 hover:border-indigo-400/60 focus:border-sky-400 focus:ring-4 focus:ring-sky-500/15 text-white placeholder:text-slate-500'
+                            : 'bg-slate-50 border border-slate-200 hover:border-indigo-400 focus:border-indigo-600 focus:ring-4 focus:ring-indigo-100 text-slate-900 placeholder:text-slate-400'
                       }`}
                       autoFocus
                     />
                     {nameError && (
-                      <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-bold flex items-center justify-center gap-2 text-center animate-shake">
+                      <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-bold flex items-center justify-center gap-2 text-center">
                         <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
                         <span>{nameError}</span>
                       </div>
                     )}
                     <button
                       onClick={handleNameSubmit}
-                      className={`w-full py-3.5 font-bold rounded-xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-sm ${
-                        isDarkMode 
-                          ? 'bg-indigo-500 hover:bg-indigo-600 text-white shadow-[0_0_15px_rgba(99,102,241,0.4)]' 
-                          : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                      className={`btn-shine w-full py-3.5 font-extrabold rounded-2xl transition-all cursor-pointer flex items-center justify-center gap-2 text-sm tracking-wide text-white ${
+                        isDarkMode
+                          ? 'bg-gradient-to-r from-indigo-500 via-blue-500 to-sky-500 hover:from-indigo-400 hover:to-sky-400 shadow-[0_12px_30px_-10px_rgba(56,189,248,0.55)]'
+                          : 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 shadow-[0_12px_28px_-10px_rgba(79,70,229,0.5)]'
                       }`}
                     >
-                      <Play className="w-4 h-4 fill-current animate-pulse" />
+                      <Play className="w-4 h-4 fill-current" />
                       VÀO ÔN LUYỆN
                     </button>
                   </div>
@@ -1757,58 +1924,64 @@ export default function App() {
               ) : (
                 /* Normal configurations widget after name supplied */
                 <>
-                  <div className={`rounded-3xl p-4 sm:p-6 md:p-8 space-y-4 md:space-y-6 transition-all duration-300 ${
-                    isDarkMode 
-                      ? 'bg-[#0f172a]/45 border border-white/10 backdrop-blur-xl shadow-2xl text-white' 
-                      : 'bg-white border border-slate-100 shadow-[0_4px_20px_rgba(0,0,0,0.03)]'
+                  <div className={`relative rounded-3xl p-5 sm:p-7 md:p-8 space-y-6 transition-all duration-300 ${
+                    isDarkMode ? 'glass-panel-dark text-white' : 'glass-panel-light text-slate-900'
                   }`}>
-                    
+
                     {/* Header with Selector & Admin plus */}
-                    <div className={`border-b pb-2.5 space-y-2 transition-colors duration-300 ${
-                      isDarkMode ? 'border-white/10' : 'border-slate-100'
+                    <div className={`border-b pb-5 space-y-3 transition-colors duration-300 ${
+                      isDarkMode ? 'border-white/10' : 'border-slate-200/80'
                     }`}>
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                         {/* Left Side: Icon + Orange 'Chọn Bộ đề:' label with wave ripple + Doubled width dropdown */}
-                        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
-                          <Layers className={`w-5 h-5 shrink-0 transition-colors duration-300 ${
-                            isDarkMode ? 'text-indigo-400' : 'text-indigo-600'
-                          }`} />
+                        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
+                          <div className={`p-2 rounded-xl border shrink-0 transition-colors ${
+                            isDarkMode
+                              ? 'bg-indigo-500/15 border-indigo-400/25 text-indigo-300'
+                              : 'bg-indigo-50 border-indigo-200/80 text-indigo-600'
+                          }`}>
+                            <Layers className="w-4.5 h-4.5" />
+                          </div>
 
-                          <span className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-extrabold text-xs sm:text-sm text-amber-500 dark:text-amber-400 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 orange-ripple-badge uppercase tracking-wider shrink-0 shadow-xs">
+                          <span className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-extrabold text-xs sm:text-sm orange-ripple-badge uppercase tracking-wider shrink-0 border ${
+                            isDarkMode
+                              ? 'text-amber-300 bg-amber-500/15 border-amber-400/40'
+                              : 'text-amber-700 bg-amber-50 border-amber-400/60'
+                          }`}>
                             <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping shrink-0" />
                             Chọn Bộ đề:
                           </span>
 
-                          <div className="relative inline-block text-left flex-1 min-w-[260px] sm:min-w-[380px] max-w-[500px]">
+                          <div className="relative inline-block text-left flex-1 min-w-[240px] sm:min-w-[360px] max-w-[520px]">
                             <button
                               onClick={() => setDropdownOpen(!dropdownOpen)}
-                              className={`w-full border text-xs sm:text-sm font-bold rounded-xl px-4 py-2.5 focus:outline-none cursor-pointer flex items-center justify-between gap-2 transition-all shadow-xs ${
-                                isDarkMode 
-                                  ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/15 text-slate-200 focus:ring-2 focus:ring-indigo-500' 
-                                  : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 focus:ring-2 focus:ring-indigo-500'
+                              className={`w-full border text-xs sm:text-sm font-bold rounded-xl px-4 py-2.5 focus:outline-none cursor-pointer flex items-center justify-between gap-2 transition-all ${
+                                isDarkMode
+                                  ? 'bg-white/[0.05] hover:bg-white/[0.09] border-white/15 text-slate-100 focus:ring-2 focus:ring-sky-400/50'
+                                  : 'bg-slate-50 hover:bg-white border-slate-200 text-slate-800 focus:ring-2 focus:ring-indigo-500/40 shadow-xs'
                               }`}
                               title="Nhấp vào để chọn hoặc sắp xếp kì thi"
                             >
                               <span className="truncate flex-1 text-left">{activeExam.title}</span>
-                              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                              <ChevronDown className={`w-4 h-4 shrink-0 transition-transform duration-200 ${dropdownOpen ? 'rotate-180' : ''} ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`} />
                             </button>
 
                             {dropdownOpen && (
                               <>
                                 <div className="fixed inset-0 z-40" onClick={() => setDropdownOpen(false)} />
-                                <div className={`absolute left-0 mt-2 z-50 min-w-[300px] w-full sm:w-[480px] max-w-[92vw] rounded-2xl shadow-xl p-2.5 overflow-hidden transition-all duration-300 ${
-                                  isDarkMode 
-                                    ? 'bg-[#0f172a] border border-white/10 text-white shadow-[0_12px_40px_rgba(0,0,0,0.5)]' 
-                                    : 'bg-white border border-slate-200/80 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.12)]'
+                                <div className={`absolute left-0 mt-2 z-50 min-w-[280px] w-full sm:w-[480px] max-w-[92vw] rounded-2xl shadow-2xl p-2.5 overflow-hidden border transition-all duration-200 ${
+                                  isDarkMode
+                                    ? 'bg-[#0d1526] border-white/15 text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)]'
+                                    : 'bg-white border-slate-200 text-slate-900 shadow-[0_20px_48px_-10px_rgba(15,23,42,0.18)]'
                                 }`}>
-                                  <div className={`text-[10px] font-extrabold uppercase tracking-widest px-3 py-1.5 border-b mb-1 flex items-center justify-between ${
-                                    isDarkMode ? 'text-slate-400 border-white/5' : 'text-slate-400 border-slate-50'
+                                  <div className={`text-[11px] font-bold px-3 py-2 border-b mb-1.5 flex items-center justify-between ${
+                                    isDarkMode ? 'text-slate-400 border-white/10' : 'text-slate-500 border-slate-100'
                                   }`}>
-                                    <span className="normal-case">Danh sách Bộ đề:</span>
+                                    <span>Danh sách Bộ đề</span>
                                     {userName === 'Admin-AMT' && (
-                                      <span className={`text-[9px] px-2 py-0.5 rounded font-extrabold normal-case leading-relaxed ${
-                                        isDarkMode ? 'text-indigo-300 bg-indigo-500/10' : 'text-indigo-600 bg-indigo-50'
-                                      }`}>kéo & thả để sắp xếp</span>
+                                      <span className={`text-[10px] px-2 py-0.5 rounded-md font-semibold ${
+                                        isDarkMode ? 'text-indigo-300 bg-indigo-500/15' : 'text-indigo-700 bg-indigo-50'
+                                      }`}>kéo &amp; thả để sắp xếp</span>
                                     )}
                                   </div>
                                   <div className="max-h-64 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
@@ -1826,26 +1999,24 @@ export default function App() {
                                             setSelectedExamId(ex.id);
                                             setDropdownOpen(false);
                                           }}
-                                          className={`group px-3 py-2 rounded-xl transition-all cursor-pointer flex items-center justify-between text-xs gap-2 border select-none ${
+                                          className={`group px-3 py-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-between text-xs sm:text-[13px] gap-2 border select-none ${
                                             isActive
                                               ? isDarkMode
-                                                ? 'bg-indigo-500 border-indigo-500 text-white font-bold shadow-md shadow-indigo-500/20'
-                                                : 'bg-indigo-600 border-indigo-600 text-white font-bold shadow-md'
+                                                ? 'bg-gradient-to-r from-indigo-500 to-blue-600 border-indigo-400/50 text-white font-bold shadow-md'
+                                                : 'bg-indigo-600 border-indigo-600 text-white font-bold shadow-sm'
                                               : isDarkMode
-                                                ? 'bg-transparent hover:bg-white/5 border-transparent text-slate-350 hover:text-white font-semibold'
-                                                : 'bg-white hover:bg-slate-50 border-transparent text-slate-700 hover:text-slate-900 font-semibold'
-                                          } ${draggedIndex === index ? (isDarkMode ? 'opacity-40 scale-95 border-dashed border-indigo-500' : 'opacity-40 scale-95 border-dashed border-indigo-400') : ''}`}
+                                                ? 'bg-transparent hover:bg-white/[0.06] border-transparent text-slate-300 hover:text-white font-medium'
+                                                : 'bg-white hover:bg-slate-50 border-transparent text-slate-700 hover:text-slate-900 font-medium'
+                                          } ${draggedIndex === index ? (isDarkMode ? 'opacity-40 scale-95 border-dashed border-indigo-400' : 'opacity-40 scale-95 border-dashed border-indigo-400') : ''}`}
                                         >
                                           <div className="flex items-center gap-2 min-w-0 flex-1">
                                             {userName === 'Admin-AMT' && (
-                                              <div 
+                                              <div
                                                 className={`cursor-grab active:cursor-grabbing shrink-0 p-1 rounded-md transition-colors ${
-                                                  isActive 
-                                                    ? isDarkMode 
-                                                      ? 'text-indigo-200 hover:text-white hover:bg-indigo-600' 
-                                                      : 'text-indigo-200 hover:text-white hover:bg-indigo-700' 
-                                                    : isDarkMode 
-                                                      ? 'text-slate-500 hover:text-indigo-400 hover:bg-white/5' 
+                                                  isActive
+                                                    ? 'text-indigo-100 hover:text-white hover:bg-white/15'
+                                                    : isDarkMode
+                                                      ? 'text-slate-500 hover:text-indigo-300 hover:bg-white/10'
                                                       : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-100'
                                                 }`}
                                                 title="Nắm và kéo để sắp xếp"
@@ -1856,26 +2027,26 @@ export default function App() {
                                             )}
                                             <span className="truncate flex-1">{ex.title}</span>
                                           </div>
-                                          
+
                                           <div className="flex items-center gap-1.5 shrink-0">
                                             {ex.isHidden && (
-                                              <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded uppercase tracking-wider flex items-center gap-0.5 leading-none ${
-                                                isActive 
-                                                  ? 'bg-indigo-700 text-indigo-100' 
+                                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 leading-none ${
+                                                isActive
+                                                  ? 'bg-white/20 text-white'
                                                   : isDarkMode
-                                                    ? 'bg-rose-500/10 text-rose-350 border border-rose-500/20'
-                                                    : 'bg-rose-50 text-rose-600 border border-rose-100'
+                                                    ? 'bg-rose-500/15 text-rose-300 border border-rose-500/25'
+                                                    : 'bg-rose-50 text-rose-600 border border-rose-200'
                                               }`} title="Kỳ thi đang ẩn với học viên">
                                                 <EyeOff className="w-2.5 h-2.5" />
                                                 Ẩn
                                               </span>
                                             )}
-                                            <span className={`text-[10px] font-mono whitespace-nowrap px-1.5 py-0.5 rounded ${
-                                              isActive 
-                                                ? 'bg-indigo-700 text-indigo-100' 
+                                            <span className={`text-[11px] font-mono tabular-nums whitespace-nowrap px-2 py-0.5 rounded-md ${
+                                              isActive
+                                                ? 'bg-white/20 text-white'
                                                 : isDarkMode
-                                                  ? 'bg-white/5 text-slate-400'
-                                                  : 'bg-slate-100 text-slate-500'
+                                                  ? 'bg-white/[0.06] text-slate-400'
+                                                  : 'bg-slate-100 text-slate-600'
                                             }`}>
                                               {(ex.questions || []).length} câu
                                             </span>
@@ -1892,8 +2063,10 @@ export default function App() {
                           {userName === 'Admin-AMT' && (
                             <button
                               onClick={() => setShowAddExamModal(true)}
-                              className={`p-2 rounded-xl shadow-md cursor-pointer flex items-center justify-center transition-colors shrink-0 text-white ${
-                                isDarkMode ? 'bg-indigo-500 hover:bg-indigo-600' : 'bg-indigo-600 hover:bg-indigo-700'
+                              className={`p-2.5 rounded-xl shadow-sm cursor-pointer flex items-center justify-center transition-all shrink-0 text-white ${
+                                isDarkMode
+                                  ? 'bg-indigo-500 hover:bg-indigo-400 shadow-indigo-500/25'
+                                  : 'bg-indigo-600 hover:bg-indigo-700'
                               }`}
                               title="Tải lên/Tạo kỳ thi mới"
                             >
@@ -1905,47 +2078,45 @@ export default function App() {
 
                       {/* Admin controls for renaming / hiding/showing selected exam */}
                       {userName === 'Admin-AMT' && (
-                        <motion.div 
+                        <motion.div
                           initial={{ opacity: 0, height: 0 }}
                           animate={{ opacity: 1, height: 'auto' }}
-                          className={`flex flex-col sm:flex-row gap-2 mt-2 p-3 rounded-2xl border transition-colors duration-300 ${
-                            isDarkMode 
-                              ? 'bg-amber-950/20 border-amber-900/35 text-amber-200' 
-                              : 'bg-amber-50/50 rounded-2xl border border-amber-100/50'
+                          className={`flex flex-col sm:flex-row gap-2.5 mt-2 p-3.5 rounded-2xl border transition-colors duration-300 ${
+                            isDarkMode
+                              ? 'bg-amber-500/[0.08] border-amber-500/25 text-amber-200'
+                              : 'bg-amber-50/80 border-amber-200/80 text-amber-900'
                           }`}
                         >
                           <div className="flex-1 flex gap-2 items-center">
-                            <span className={`text-[10px] font-bold uppercase shrink-0 ${isDarkMode ? 'text-amber-400' : 'text-amber-800'}`}>Chỉnh sửa:</span>
+                            <span className={`text-[11px] font-bold uppercase shrink-0 ${isDarkMode ? 'text-amber-300' : 'text-amber-800'}`}>
+                              Chỉnh sửa:
+                            </span>
                             <input
                               type="text"
                               value={editingExamTitle}
                               onChange={(e) => setEditingExamTitle(e.target.value)}
                               placeholder="Đổi tên kỳ thi..."
-                              className={`flex-1 min-w-[150px] px-3 py-1.5 rounded-lg text-xs font-semibold focus:outline-none transition-colors ${
-                                isDarkMode 
-                                  ? 'bg-white/5 border border-white/10 text-white focus:border-amber-500/50' 
-                                  : 'bg-white border border-slate-200 text-slate-800'
+                              className={`flex-1 min-w-[140px] px-3 py-1.5 rounded-lg text-xs font-semibold focus:outline-none transition-colors border ${
+                                isDarkMode
+                                  ? 'bg-black/25 border-white/15 text-white focus:border-amber-400'
+                                  : 'bg-white border-amber-200 text-slate-900 focus:border-amber-500'
                               }`}
                             />
                             <button
                               onClick={() => handleRenameExam(editingExamTitle)}
-                              className={`px-3 py-1.5 text-white font-bold text-[10px] rounded-lg cursor-pointer transition uppercase shrink-0 ${
-                                isDarkMode ? 'bg-amber-700 hover:bg-amber-600' : 'bg-amber-600 hover:bg-amber-750'
-                              }`}
+                              className="px-3 py-1.5 text-white font-bold text-[11px] rounded-lg cursor-pointer transition uppercase shrink-0 bg-amber-600 hover:bg-amber-500 whitespace-nowrap"
                             >
                               Lưu tên
                             </button>
                           </div>
-                          
-                          <div className="flex items-center gap-2 justify-end">
+
+                          <div className="flex items-center gap-2 justify-end flex-wrap">
                             <button
                               onClick={handleToggleHideExam}
-                              className={`px-3 py-1.5 font-bold text-[10px] rounded-lg cursor-pointer transition flex items-center gap-1 text-white uppercase ${
-                                activeExam.isHidden 
-                                  ? 'bg-rose-500 hover:bg-rose-600' 
-                                  : isDarkMode 
-                                    ? 'bg-emerald-650 hover:bg-emerald-555' 
-                                    : 'bg-emerald-600 hover:bg-emerald-705'
+                              className={`px-3 py-1.5 font-bold text-[11px] rounded-lg cursor-pointer transition flex items-center gap-1.5 text-white uppercase whitespace-nowrap ${
+                                activeExam.isHidden
+                                  ? 'bg-rose-600 hover:bg-rose-500'
+                                  : 'bg-emerald-600 hover:bg-emerald-500'
                               }`}
                             >
                               {activeExam.isHidden ? (
@@ -1964,9 +2135,7 @@ export default function App() {
                             {selectedExamId !== 'default' && (
                               <button
                                 onClick={handleDeleteExam}
-                                className={`px-3 py-1.5 font-bold text-[10px] rounded-lg cursor-pointer transition flex items-center gap-1 text-white uppercase ${
-                                  isDarkMode ? 'bg-rose-600 hover:bg-rose-500' : 'bg-rose-650 hover:bg-rose-750'
-                                }`}
+                                className="px-3 py-1.5 font-bold text-[11px] rounded-lg cursor-pointer transition flex items-center gap-1.5 text-white uppercase bg-rose-600 hover:bg-rose-500 whitespace-nowrap"
                                 title="Xóa kỳ thi vĩnh viễn"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1978,10 +2147,14 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 items-stretch">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                       {/* Mode Option Selection */}
-                      <div className="flex flex-col justify-between h-full space-y-2">
-                        <label className="block text-xs font-extrabold uppercase tracking-wider text-emerald-500 dark:text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.25)]">Chế độ làm bài</label>
+                      <div className="flex flex-col justify-between h-full space-y-2.5">
+                        <label className={`block text-xs font-extrabold uppercase tracking-wider ${
+                          isDarkMode ? 'text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.28)]' : 'text-emerald-600'
+                        }`}>
+                          Chế độ làm bài
+                        </label>
                         <div className="grid grid-cols-2 gap-3 flex-grow">
                           <button
                             onClick={() => {
@@ -1991,14 +2164,21 @@ export default function App() {
                               setShuffleQuestionsRule(true);
                               setShuffleOptionsRule(true);
                             }}
-                            className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-center gap-1.5 h-full min-h-[90px] ${
+                            className={`p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col items-center justify-center gap-2 h-full min-h-[104px] ${
                               quizMode === 'exam'
-                                ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg ring-4 ring-indigo-100'
-                                : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
+                                ? isDarkMode
+                                  ? 'bg-gradient-to-br from-indigo-500 to-blue-600 border-indigo-400 text-white shadow-[0_12px_28px_-10px_rgba(99,102,241,0.65)] ring-2 ring-indigo-400/30'
+                                  : 'bg-gradient-to-br from-indigo-600 to-blue-600 border-indigo-600 text-white shadow-[0_10px_24px_-10px_rgba(79,70,229,0.55)] ring-2 ring-indigo-200'
+                                : isDarkMode
+                                  ? 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-indigo-400/60 hover:bg-white/[0.07]'
+                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-400 hover:bg-white'
                             }`}
                           >
                             <Award className={`w-6 h-6 shrink-0 transition-colors ${quizMode === 'exam' ? 'text-amber-300' : 'text-amber-500'}`} />
-                            <span className="text-sm sm:text-base font-extrabold tracking-wide font-sans">Thi Thử</span>
+                            <span className="text-sm sm:text-base font-extrabold tracking-wide">Thi Thử</span>
+                            <span className={`text-[11px] font-medium ${quizMode === 'exam' ? 'text-indigo-100' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                              Chấm điểm cuối bài
+                            </span>
                           </button>
 
                           <button
@@ -2008,21 +2188,32 @@ export default function App() {
                               setShuffleQuestionsRule(false);
                               setShuffleOptionsRule(false);
                             }}
-                            className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-center gap-1.5 h-full min-h-[90px] ${
+                            className={`p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col items-center justify-center gap-2 h-full min-h-[104px] ${
                               quizMode === 'practice'
-                                ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg ring-4 ring-indigo-100'
-                                : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
+                                ? isDarkMode
+                                  ? 'bg-gradient-to-br from-indigo-500 to-blue-600 border-indigo-400 text-white shadow-[0_12px_28px_-10px_rgba(99,102,241,0.65)] ring-2 ring-indigo-400/30'
+                                  : 'bg-gradient-to-br from-indigo-600 to-blue-600 border-indigo-600 text-white shadow-[0_10px_24px_-10px_rgba(79,70,229,0.55)] ring-2 ring-indigo-200'
+                                : isDarkMode
+                                  ? 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-indigo-400/60 hover:bg-white/[0.07]'
+                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-400 hover:bg-white'
                             }`}
                           >
-                            <BookOpen className={`w-6 h-6 shrink-0 transition-colors ${quizMode === 'practice' ? 'text-sky-300' : 'text-sky-500'}`} />
-                            <span className="text-sm sm:text-base font-extrabold tracking-wide font-sans">Ôn Tập</span>
+                            <BookOpen className={`w-6 h-6 shrink-0 transition-colors ${quizMode === 'practice' ? 'text-sky-200' : 'text-sky-500'}`} />
+                            <span className="text-sm sm:text-base font-extrabold tracking-wide">Ôn Tập</span>
+                            <span className={`text-[11px] font-medium ${quizMode === 'practice' ? 'text-indigo-100' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                              Xem đáp án ngay
+                            </span>
                           </button>
                         </div>
                       </div>
 
                       {/* Limits Parameter */}
-                      <div className="flex flex-col justify-between h-full space-y-2">
-                        <label className="block text-xs font-extrabold uppercase tracking-wider text-emerald-500 dark:text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.25)]">Số lượng câu hỏi</label>
+                      <div className="flex flex-col justify-between h-full space-y-2.5">
+                        <label className={`block text-xs font-extrabold uppercase tracking-wider ${
+                          isDarkMode ? 'text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.28)]' : 'text-emerald-600'
+                        }`}>
+                          Số lượng câu hỏi
+                        </label>
                         <div className="grid grid-cols-2 gap-3 flex-grow">
                           {quizMode === 'practice' ? (
                             (() => {
@@ -2031,54 +2222,50 @@ export default function App() {
                               const is1Active = isRangeSelected(ranges.r1);
                               const is2Active = isRangeSelected(ranges.r2);
                               const is3Active = isRangeSelected(ranges.r3);
-                              
+
+                              const rangeBtnClass = (active: boolean) =>
+                                `p-3 rounded-2xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full tabular-nums ${
+                                  active
+                                    ? isDarkMode
+                                      ? 'bg-gradient-to-br from-indigo-500 to-blue-600 border-indigo-400 text-white shadow-md ring-2 ring-indigo-400/30'
+                                      : 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-2 ring-indigo-200'
+                                    : isDarkMode
+                                      ? 'bg-white/[0.03] border-white/10 text-slate-200 hover:border-indigo-400/60 hover:bg-white/[0.07]'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-400 hover:bg-white'
+                                }`;
+
                               return (
                                 <>
-                                  {/* Ô thứ nhất */}
                                   <button
                                     onClick={() => {
                                       setIsCustomTarget(true);
                                       setCustomInputText(ranges.r1);
                                     }}
-                                    className={`p-2.5 rounded-xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full ${
-                                      is1Active
-                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-4 ring-indigo-100'
-                                        : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
-                                    }`}
+                                    className={rangeBtnClass(is1Active)}
                                   >
-                                    <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider mb-0.5">Phần 1/3</span>
+                                    <span className={`text-[10px] font-bold uppercase tracking-wider mb-0.5 ${is1Active ? 'text-indigo-100' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Phần 1/3</span>
                                     <span>Câu {pad(ranges.s1)} &rarr; {pad(ranges.e1)}</span>
                                   </button>
 
-                                  {/* Ô thứ hai */}
                                   <button
                                     onClick={() => {
                                       setIsCustomTarget(true);
                                       setCustomInputText(ranges.r2);
                                     }}
-                                    className={`p-2.5 rounded-xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full ${
-                                      is2Active
-                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-4 ring-indigo-100'
-                                        : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
-                                    }`}
+                                    className={rangeBtnClass(is2Active)}
                                   >
-                                    <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider mb-0.5">Phần 2/3</span>
+                                    <span className={`text-[10px] font-bold uppercase tracking-wider mb-0.5 ${is2Active ? 'text-indigo-100' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Phần 2/3</span>
                                     <span>Câu {pad(ranges.s2)} &rarr; {pad(ranges.e2)}</span>
                                   </button>
 
-                                  {/* Ô thứ ba */}
                                   <button
                                     onClick={() => {
                                       setIsCustomTarget(true);
                                       setCustomInputText(ranges.r3);
                                     }}
-                                    className={`p-2.5 rounded-xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full ${
-                                      is3Active
-                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-4 ring-indigo-100'
-                                        : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
-                                    }`}
+                                    className={rangeBtnClass(is3Active)}
                                   >
-                                    <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider mb-0.5">Phần 3/3</span>
+                                    <span className={`text-[10px] font-bold uppercase tracking-wider mb-0.5 ${is3Active ? 'text-indigo-100' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Phần 3/3</span>
                                     <span>Câu {pad(ranges.s3)} &rarr; {pad(ranges.e3)}</span>
                                   </button>
                                 </>
@@ -2086,208 +2273,215 @@ export default function App() {
                             })()
                           ) : (
                             <>
-                              {/* 10 Câu */}
-                              <button
-                                onClick={() => {
-                                  setTargetCount(Math.min(10, activeQuestionsCount));
-                                  setIsCustomTarget(false);
-                                }}
-                                className={`p-2.5 rounded-xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full ${
-                                  !isCustomTarget && targetCount === Math.min(10, activeQuestionsCount)
-                                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-4 ring-indigo-100'
-                                    : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
-                                }`}
-                              >
-                                <span>{Math.min(10, activeQuestionsCount)} câu</span>
-                              </button>
-
-                              {/* 50 Câu */}
-                              <button
-                                onClick={() => {
-                                  setTargetCount(Math.min(50, activeQuestionsCount));
-                                  setIsCustomTarget(false);
-                                }}
-                                className={`p-2.5 rounded-xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full ${
-                                  !isCustomTarget && targetCount === Math.min(50, activeQuestionsCount) && Math.min(50, activeQuestionsCount) !== Math.min(10, activeQuestionsCount)
-                                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-4 ring-indigo-100'
-                                    : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
-                                }`}
-                              >
-                                <span>{Math.min(50, activeQuestionsCount)} câu</span>
-                              </button>
-
-                              {/* Tất cả */}
-                              <button
-                                onClick={() => {
-                                  setTargetCount(activeQuestionsCount);
-                                  setIsCustomTarget(false);
-                                }}
-                                className={`p-2.5 rounded-xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full ${
-                                  !isCustomTarget && (targetCount === activeQuestionsCount || targetCount === 0)
-                                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-4 ring-indigo-100'
-                                    : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
-                                }`}
-                              >
-                                <span>Tất cả</span>
-                                <span className="text-[10px] font-normal opacity-85 mt-0.5">({activeQuestionsCount} câu)</span>
-                              </button>
+                              {[
+                                {
+                                  label: `${Math.min(10, activeQuestionsCount)} câu`,
+                                  sub: '',
+                                  active: !isCustomTarget && targetCount === Math.min(10, activeQuestionsCount),
+                                  onClick: () => {
+                                    setTargetCount(Math.min(10, activeQuestionsCount));
+                                    setIsCustomTarget(false);
+                                  }
+                                },
+                                {
+                                  label: `${Math.min(50, activeQuestionsCount)} câu`,
+                                  sub: '',
+                                  active: !isCustomTarget && targetCount === Math.min(50, activeQuestionsCount) && Math.min(50, activeQuestionsCount) !== Math.min(10, activeQuestionsCount),
+                                  onClick: () => {
+                                    setTargetCount(Math.min(50, activeQuestionsCount));
+                                    setIsCustomTarget(false);
+                                  }
+                                },
+                                {
+                                  label: 'Tất cả',
+                                  sub: `(${activeQuestionsCount} câu)`,
+                                  active: !isCustomTarget && (targetCount === activeQuestionsCount || targetCount === 0),
+                                  onClick: () => {
+                                    setTargetCount(activeQuestionsCount);
+                                    setIsCustomTarget(false);
+                                  }
+                                }
+                              ].map((opt, idx) => (
+                                <button
+                                  key={idx}
+                                  onClick={opt.onClick}
+                                  className={`p-3 rounded-2xl border flex flex-col items-center justify-center font-bold text-xs sm:text-sm transition-all cursor-pointer h-full tabular-nums ${
+                                    opt.active
+                                      ? isDarkMode
+                                        ? 'bg-gradient-to-br from-indigo-500 to-blue-600 border-indigo-400 text-white shadow-md ring-2 ring-indigo-400/30'
+                                        : 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-2 ring-indigo-200'
+                                      : isDarkMode
+                                        ? 'bg-white/[0.03] border-white/10 text-slate-200 hover:border-indigo-400/60 hover:bg-white/[0.07]'
+                                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-400 hover:bg-white'
+                                  }`}
+                                >
+                                  <span>{opt.label}</span>
+                                  {opt.sub && (
+                                    <span className={`text-[11px] font-medium mt-0.5 ${opt.active ? 'text-indigo-100' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                                      {opt.sub}
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
                             </>
                           )}
 
                           {/* Số câu tùy chọn / Từ câu...đến câu... */}
-                          <div
-                            onClick={() => {
-                              setIsCustomTarget(true);
-                            }}
-                            className={`p-2 rounded-xl border flex flex-col items-center justify-center h-full transition-all cursor-pointer ${
-                              (() => {
-                                if (quizMode === 'practice') {
-                                  const ranges = getPracticeRanges();
-                                  const is1Active = isRangeSelected(ranges.r1);
-                                  const is2Active = isRangeSelected(ranges.r2);
-                                  const is3Active = isRangeSelected(ranges.r3);
-                                  return isCustomTarget && !is1Active && !is2Active && !is3Active;
-                                }
-                                return isCustomTarget;
-                              })()
-                                ? 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-4 ring-indigo-100'
-                                : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:border-indigo-600 hover:bg-white'
-                            }`}
-                          >
-                            <span className="text-[10px] uppercase tracking-wider font-extrabold opacity-95 mb-1 text-center">
-                              {quizMode === 'practice' ? 'Từ câu...đến câu...' : 'Số câu tùy chọn'}
-                            </span>
-                            <input
-                              type="text"
-                              value={customInputText}
-                              onChange={(e) => {
-                                setIsCustomTarget(true);
-                                const val = e.target.value;
-                                if (quizMode === 'practice') {
-                                  // Allow numbers, hyphens, and spaces
-                                  const filtered = val.replace(/[^0-9\-\s]/g, '');
-                                  setCustomInputText(filtered);
-                                } else {
-                                  if (val === '') {
-                                    setCustomInputText('');
-                                  } else {
-                                    // Remove any safe characters to extract standard digit
-                                    const digits = val.replace(/[^0-9]/g, '');
-                                    const parsed = parseInt(digits, 10);
-                                    if (!isNaN(parsed)) {
-                                      setCustomInputText(String(Math.min(parsed, activeQuestionsCount)));
+                          {(() => {
+                            let isCustomActive = isCustomTarget;
+                            if (quizMode === 'practice') {
+                              const ranges = getPracticeRanges();
+                              const is1Active = isRangeSelected(ranges.r1);
+                              const is2Active = isRangeSelected(ranges.r2);
+                              const is3Active = isRangeSelected(ranges.r3);
+                              isCustomActive = isCustomTarget && !is1Active && !is2Active && !is3Active;
+                            }
+                            return (
+                              <div
+                                onClick={() => setIsCustomTarget(true)}
+                                className={`p-2.5 rounded-2xl border flex flex-col items-center justify-center h-full transition-all cursor-pointer ${
+                                  isCustomActive
+                                    ? isDarkMode
+                                      ? 'bg-gradient-to-br from-indigo-500 to-blue-600 border-indigo-400 text-white shadow-md ring-2 ring-indigo-400/30'
+                                      : 'bg-indigo-600 border-indigo-600 text-white shadow-md ring-2 ring-indigo-200'
+                                    : isDarkMode
+                                      ? 'bg-white/[0.03] border-white/10 text-slate-200 hover:border-indigo-400/60 hover:bg-white/[0.07]'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-400 hover:bg-white'
+                                }`}
+                              >
+                                <span className={`text-[10px] uppercase tracking-wider font-extrabold mb-1 text-center ${
+                                  isCustomActive ? 'text-indigo-100' : isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                                }`}>
+                                  {quizMode === 'practice' ? 'Từ câu...đến câu...' : 'Số câu tùy chọn'}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={customInputText}
+                                  onChange={(e) => {
+                                    setIsCustomTarget(true);
+                                    const val = e.target.value;
+                                    if (quizMode === 'practice') {
+                                      const filtered = val.replace(/[^0-9\-\s]/g, '');
+                                      setCustomInputText(filtered);
                                     } else {
-                                      setCustomInputText('');
+                                      if (val === '') {
+                                        setCustomInputText('');
+                                      } else {
+                                        const digits = val.replace(/[^0-9]/g, '');
+                                        const parsed = parseInt(digits, 10);
+                                        if (!isNaN(parsed)) {
+                                          setCustomInputText(String(Math.min(parsed, activeQuestionsCount)));
+                                        } else {
+                                          setCustomInputText('');
+                                        }
+                                      }
                                     }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleStartQuiz();
+                                    }
+                                  }}
+                                  placeholder={
+                                    quizMode === 'practice'
+                                      ? 'Ví dụ: 25-50'
+                                      : `Tối đa: ${activeQuestionsCount}`
                                   }
-                                }
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleStartQuiz();
-                                }
-                              }}
-                              placeholder={
-                                quizMode === 'practice'
-                                  ? `Ví dụ: 25-50`
-                                  : `Tối đa: ${activeQuestionsCount}`
-                              }
-                              className={`w-full font-bold text-center text-xs py-1 px-2 rounded-lg border-none focus:outline-none transition-colors ${
-                                (() => {
-                                  if (quizMode === 'practice') {
-                                    const ranges = getPracticeRanges();
-                                    const is1Active = isRangeSelected(ranges.r1);
-                                    const is2Active = isRangeSelected(ranges.r2);
-                                    const is3Active = isRangeSelected(ranges.r3);
-                                    return isCustomTarget && !is1Active && !is2Active && !is3Active;
-                                  }
-                                  return isCustomTarget;
-                                })()
-                                  ? 'bg-white text-indigo-950 focus:ring-2 focus:ring-indigo-300'
-                                  : 'bg-slate-150 text-slate-700 focus:ring-2 focus:ring-indigo-500'
-                              }`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setIsCustomTarget(true);
-                              }}
-                            />
-                          </div>
+                                  className={`w-full font-bold font-mono tabular-nums text-center text-xs py-1.5 px-2 rounded-lg focus:outline-none transition-colors ${
+                                    isCustomActive
+                                      ? 'bg-white text-indigo-950 focus:ring-2 focus:ring-white/60'
+                                      : isDarkMode
+                                        ? 'bg-black/25 text-white placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-400'
+                                        : 'bg-white border border-slate-200 text-slate-800 placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500'
+                                  }`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setIsCustomTarget(true);
+                                  }}
+                                />
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
 
                     {/* Extra detailed Toggles */}
-                    <div className={`space-y-2.5 pt-3.5 border-t ${isDarkMode ? 'border-white/10' : 'border-slate-100'}`}>
-                      <h4 className="text-[11px] sm:text-xs uppercase tracking-wider text-white font-extrabold drop-shadow-[0_0_10px_rgba(255,255,255,0.4)]">Tùy chọn xáo trộn nâng cao</h4>
-                      
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label className={`relative overflow-hidden flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all duration-300 ${
+                    <div className={`space-y-3 pt-5 border-t ${isDarkMode ? 'border-white/10' : 'border-slate-200/80'}`}>
+                      <h4 className={`text-xs uppercase tracking-wider font-extrabold ${
+                        isDarkMode ? 'text-white drop-shadow-[0_0_10px_rgba(255,255,255,0.35)]' : 'text-slate-800'
+                      }`}>
+                        Tùy chọn xáo trộn nâng cao
+                      </h4>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <label className={`relative overflow-hidden flex items-center gap-3.5 p-3.5 rounded-2xl border cursor-pointer transition-all duration-300 ${
                           shuffleQuestionsRule
                             ? isDarkMode
-                              ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-lg shadow-indigo-500/15 shuffle-box-active ring-1 ring-indigo-500/50'
+                              ? 'bg-indigo-500/20 border-indigo-400 text-white shadow-lg shadow-indigo-500/15 shuffle-box-active ring-1 ring-indigo-400/50'
                               : 'bg-indigo-50 border-indigo-600 text-indigo-950 shadow-md shadow-indigo-500/10 shuffle-box-active ring-1 ring-indigo-400'
                             : isDarkMode
-                              ? 'bg-white/[0.02] border-white/10 text-slate-300 hover:border-indigo-500/50 hover:bg-white/[0.04]'
-                              : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:bg-white hover:border-indigo-600'
+                              ? 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-indigo-400/50 hover:bg-white/[0.06]'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-white hover:border-indigo-400'
                         }`}>
                           {shuffleQuestionsRule && (
-                            <div className="absolute inset-0 bg-gradient-to-r from-indigo-500/15 via-indigo-500/5 to-transparent pointer-events-none shuffle-wave-bg" />
+                            <div className="absolute inset-0 bg-gradient-to-r from-indigo-500/20 via-sky-500/10 to-transparent pointer-events-none shuffle-wave-bg" />
                           )}
                           <input
                             type="checkbox"
                             checked={shuffleQuestionsRule}
                             onChange={(e) => setShuffleQuestionsRule(e.target.checked)}
-                            className="relative z-10 w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
+                            className="relative z-10 w-4.5 h-4.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
                           />
                           <div className="relative z-10 min-w-0 flex-1">
                             <span className={`text-xs sm:text-sm font-bold block leading-snug ${
                               shuffleQuestionsRule
-                                ? isDarkMode ? 'text-indigo-200' : 'text-indigo-900'
+                                ? isDarkMode ? 'text-indigo-100' : 'text-indigo-950'
                                 : isDarkMode ? 'text-slate-200' : 'text-slate-800'
                             }`}>
                               Xáo trộn thứ tự các câu hỏi
                             </span>
-                            <p className={`text-[9px] font-medium leading-tight mt-0.5 ${
+                            <p className={`text-[11px] font-medium leading-tight mt-0.5 ${
                               shuffleQuestionsRule
-                                ? isDarkMode ? 'text-indigo-300/80' : 'text-indigo-700/80'
-                                : 'text-slate-400'
+                                ? isDarkMode ? 'text-indigo-200/80' : 'text-indigo-700/80'
+                                : isDarkMode ? 'text-slate-400' : 'text-slate-500'
                             }`}>
                               Chọn ngẫu nhiên câu hỏi từ ngân hàng đề
                             </p>
                           </div>
                         </label>
 
-                        <label className={`relative overflow-hidden flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all duration-300 ${
+                        <label className={`relative overflow-hidden flex items-center gap-3.5 p-3.5 rounded-2xl border cursor-pointer transition-all duration-300 ${
                           shuffleOptionsRule
                             ? isDarkMode
-                              ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-lg shadow-indigo-500/15 shuffle-box-active ring-1 ring-indigo-500/50'
+                              ? 'bg-indigo-500/20 border-indigo-400 text-white shadow-lg shadow-indigo-500/15 shuffle-box-active ring-1 ring-indigo-400/50'
                               : 'bg-indigo-50 border-indigo-600 text-indigo-950 shadow-md shadow-indigo-500/10 shuffle-box-active ring-1 ring-indigo-400'
                             : isDarkMode
-                              ? 'bg-white/[0.02] border-white/10 text-slate-300 hover:border-indigo-500/50 hover:bg-white/[0.04]'
-                              : 'bg-slate-50/50 border-slate-100 text-slate-700 hover:bg-white hover:border-indigo-600'
+                              ? 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-indigo-400/50 hover:bg-white/[0.06]'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-white hover:border-indigo-400'
                         }`}>
                           {shuffleOptionsRule && (
-                            <div className="absolute inset-0 bg-gradient-to-r from-indigo-500/15 via-indigo-500/5 to-transparent pointer-events-none shuffle-wave-bg" />
+                            <div className="absolute inset-0 bg-gradient-to-r from-indigo-500/20 via-sky-500/10 to-transparent pointer-events-none shuffle-wave-bg" />
                           )}
                           <input
                             type="checkbox"
                             checked={shuffleOptionsRule}
                             onChange={(e) => setShuffleOptionsRule(e.target.checked)}
-                            className="relative z-10 w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
+                            className="relative z-10 w-4.5 h-4.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
                           />
                           <div className="relative z-10 min-w-0 flex-1">
                             <span className={`text-xs sm:text-sm font-bold block leading-snug ${
                               shuffleOptionsRule
-                                ? isDarkMode ? 'text-indigo-200' : 'text-indigo-900'
+                                ? isDarkMode ? 'text-indigo-100' : 'text-indigo-950'
                                 : isDarkMode ? 'text-slate-200' : 'text-slate-800'
                             }`}>
                               Xáo trộn 4 đáp án lựa chọn
                             </span>
-                            <p className={`text-[9px] font-medium leading-tight mt-0.5 ${
+                            <p className={`text-[11px] font-medium leading-tight mt-0.5 ${
                               shuffleOptionsRule
-                                ? isDarkMode ? 'text-indigo-300/80' : 'text-indigo-700/80'
-                                : 'text-slate-400'
+                                ? isDarkMode ? 'text-indigo-200/80' : 'text-indigo-700/80'
+                                : isDarkMode ? 'text-slate-400' : 'text-slate-500'
                             }`}>
                               Thứ tự A, B, C, D thay đổi ngẫu nhiên
                             </p>
@@ -2297,15 +2491,19 @@ export default function App() {
                     </div>
 
                     {/* Confirm Action Button */}
-                    <div className="pt-1.5">
+                    <div className="pt-2">
                       <motion.button
                         onClick={handleStartQuiz}
-                        whileHover={{ scale: 1.01 }}
-                        whileTap={{ scale: 0.99 }}
+                        whileHover={{ scale: 1.008 }}
+                        whileTap={{ scale: 0.992 }}
                         id="btn-start-quiz"
-                        className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-base rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        className={`btn-shine w-full py-4 font-extrabold text-sm sm:text-base tracking-wide rounded-2xl transition-all flex items-center justify-center gap-2.5 cursor-pointer text-white ${
+                          isDarkMode
+                            ? 'bg-gradient-to-r from-indigo-500 via-blue-500 to-sky-500 hover:from-indigo-400 hover:to-sky-400 shadow-[0_14px_34px_-10px_rgba(56,189,248,0.5)]'
+                            : 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 shadow-[0_14px_30px_-10px_rgba(79,70,229,0.5)]'
+                        }`}
                       >
-                        <Play className="w-4.5 h-4.5 fill-current" />
+                        <Play className="w-5 h-5 fill-current" />
                         BẮT ĐẦU LÀM BÀI NGAY
                       </motion.button>
                     </div>
@@ -2319,133 +2517,238 @@ export default function App() {
               <motion.div
                 initial={{ opacity: 0, y: 15 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="bg-white rounded-3xl p-6 sm:p-8 shadow-[0_4px_20px_rgba(0,0,0,0.03)] border border-slate-100 w-full max-w-7xl space-y-5"
+                className={`relative overflow-hidden rounded-3xl p-5 sm:p-8 w-full max-w-7xl space-y-5 transition-colors duration-300 ${
+                  isDarkMode ? 'glass-panel-dark text-white' : 'glass-panel-light text-slate-900'
+                }`}
               >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-indigo-600" />
-                    <h3 className="text-lg font-bold text-slate-800">Lịch sử nộp bài học viên</h3>
+                {/* Top subtle gradient accent */}
+                <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-500 opacity-85" />
+
+                {/* Header Row: Title + horizontally aligned Excel Export & Clear History buttons */}
+                <div className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b pb-4 ${
+                  isDarkMode ? 'border-white/10' : 'border-slate-200/80'
+                }`}>
+                  <div className="flex items-center gap-3">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                      isDarkMode
+                        ? 'bg-indigo-500/15 border-indigo-400/30 text-indigo-300'
+                        : 'bg-indigo-50 border-indigo-200/70 text-indigo-600'
+                    }`}>
+                      <FileSpreadsheet className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className={`text-base sm:text-lg font-extrabold tracking-tight ${
+                        isDarkMode ? 'text-white' : 'text-slate-900'
+                      }`}>
+                        Lịch sử nộp bài học viên
+                      </h3>
+                      <p className={`text-xs font-medium tabular-nums ${
+                        isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                      }`}>
+                        Tổng cộng <span className={`font-mono font-bold ${isDarkMode ? 'text-sky-300' : 'text-indigo-600'}`}>{history.length}</span> lượt nộp được ghi nhận
+                      </p>
+                    </div>
                   </div>
-                  {history.length > 0 && userName === 'Admin-AMT' && (
-                    <button
-                      onClick={async () => {
-                        if (window.confirm('Xác nhận xóa sạch toàn bộ lịch sử nộp bài của học viên trên cơ sở dữ liệu đám mây?')) {
-                          try {
-                            const snapshot = await getDocs(collection(db, 'history'));
-                            const batch = writeBatch(db);
-                            snapshot.docs.forEach((docRef) => {
-                              batch.delete(docRef.ref);
-                            });
-                            await batch.commit();
-                            localStorage.removeItem('quiz_history');
-                            setHistory([]);
-                          } catch (err) {
-                            console.error('Error clearing history:', err);
-                          }
-                        }
-                      }}
-                      className="text-xs font-bold text-red-500 hover:text-red-700 cursor-pointer"
-                    >
-                      Xóa lịch sử
-                    </button>
+
+                  {history.length > 0 && (
+                    <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+                      <button
+                        type="button"
+                        onClick={handleOpenExportModal}
+                        className="btn-shine inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] text-white font-bold text-xs rounded-xl shadow-md shadow-emerald-600/20 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Xuất dữ liệu Excel</span>
+                      </button>
+
+                      {userName === 'Admin-AMT' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (window.confirm('Xác nhận xóa sạch toàn bộ lịch sử nộp bài của học viên trên cơ sở dữ liệu đám mây?')) {
+                              try {
+                                const snapshot = await getDocs(collection(db, 'history'));
+                                const batch = writeBatch(db);
+                                snapshot.docs.forEach((docRef) => {
+                                  batch.delete(docRef.ref);
+                                });
+                                await batch.commit();
+                                localStorage.removeItem('quiz_history');
+                                setHistory([]);
+                              } catch (err) {
+                                console.error('Error clearing history:', err);
+                              }
+                            }
+                          }}
+                          className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 font-bold text-xs rounded-xl border transition cursor-pointer whitespace-nowrap active:scale-[0.98] ${
+                            isDarkMode
+                              ? 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border-rose-500/30'
+                              : 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
+                          }`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Xóa lịch sử</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
                 {history.length === 0 ? (
-                  <p className="text-slate-400 text-xs italic text-center py-4">Chưa có lượt nộp bài nào được ghi nhận.</p>
+                  <div className={`rounded-2xl border border-dashed py-10 px-4 text-center space-y-2 ${
+                    isDarkMode ? 'border-white/10 bg-white/[0.02]' : 'border-slate-200 bg-slate-50/70'
+                  }`}>
+                    <FileSpreadsheet className={`w-8 h-8 mx-auto ${isDarkMode ? 'text-slate-600' : 'text-slate-300'}`} />
+                    <p className={`text-xs font-medium italic ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Chưa có lượt nộp bài nào được ghi nhận.
+                    </p>
+                  </div>
                 ) : (
-                  <div className="space-y-4">
-                    <div className="overflow-x-auto rounded-xl border border-slate-100">
-                      <table className="min-w-full divide-y divide-slate-150 text-left text-xs font-medium text-slate-600">
-                        <thead className="bg-slate-50 text-slate-500 font-bold">
-                          <tr>
-                            <th className="px-4 py-3 min-w-[120px]">Tên học viên</th>
-                            <th className="px-4 py-3 min-w-[220px]">Kỳ thi đã thi</th>
-                            <th className="px-4 py-3 min-w-[120px]">Chế độ làm bài</th>
-                            <th className="px-4 py-3 min-w-[140px]">Ngày giờ nộp bài</th>
-                            <th className="px-4 py-3 min-w-[120px]">Thời gian làm bài</th>
-                            <th className="px-4 py-3 text-right min-w-[70px]">Kết quả</th>
-                            <th className="px-4 py-3 text-center min-w-[70px]">Điểm</th>
-                            <th className="px-4 py-3 text-center min-w-[90px]">Đánh giá</th>
-                            {userName === 'Admin-AMT' && (
-                              <th className="w-12 px-4 py-3"></th>
-                            )}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-50 text-slate-700">
-                          {history.map((h, i) => {
-                            let percentStr = '00';
-                            let isPassed = false;
-                            if (h.score) {
-                              const parts = h.score.split('/');
-                              if (parts.length === 2 && parts[1]) {
-                                const correct = parseInt(parts[0], 10);
-                                const total = parseInt(parts[1], 10);
-                                if (!isNaN(correct) && !isNaN(total) && total > 0) {
-                                  const pct = Math.round((correct / total) * 100);
-                                  percentStr = String(pct).padStart(2, '0');
-                                  isPassed = pct >= 80;
-                                }
+                  <div className={`overflow-x-auto custom-scrollbar rounded-2xl border ${
+                    isDarkMode ? 'border-white/10 bg-slate-950/30' : 'border-slate-200/80 bg-white/80'
+                  }`}>
+                    <table className={`min-w-full divide-y text-left text-xs font-medium ${
+                      isDarkMode ? 'divide-white/10 text-slate-300' : 'divide-slate-200/70 text-slate-600'
+                    }`}>
+                      <thead className={`text-[11px] uppercase tracking-wider font-extrabold ${
+                        isDarkMode ? 'bg-white/[0.04] text-slate-400' : 'bg-slate-50 text-slate-500'
+                      }`}>
+                        <tr>
+                          <th className="px-4 py-3.5 min-w-[140px]">Tên học viên</th>
+                          <th className="px-4 py-3.5 min-w-[220px]">Kỳ thi đã thi</th>
+                          <th className="px-4 py-3.5 min-w-[120px]">Chế độ làm bài</th>
+                          <th className="px-4 py-3.5 min-w-[145px]">Ngày giờ nộp bài</th>
+                          <th className="px-4 py-3.5 min-w-[120px]">Thời gian làm bài</th>
+                          <th className="px-4 py-3.5 text-right min-w-[80px]">Kết quả</th>
+                          <th className="px-4 py-3.5 text-center min-w-[72px]">Điểm</th>
+                          <th className="px-4 py-3.5 text-center min-w-[116px]">Đánh giá</th>
+                          {userName === 'Admin-AMT' && (
+                            <th className="w-12 px-3 py-3.5"></th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className={`divide-y ${
+                        isDarkMode ? 'divide-white/5 text-slate-200' : 'divide-slate-100 text-slate-700'
+                      }`}>
+                        {history.map((h, i) => {
+                          let percentStr = '00';
+                          let isPassed = false;
+                          if (h.score) {
+                            const parts = h.score.split('/');
+                            if (parts.length === 2 && parts[1]) {
+                              const correct = parseInt(parts[0], 10);
+                              const total = parseInt(parts[1], 10);
+                              if (!isNaN(correct) && !isNaN(total) && total > 0) {
+                                const pct = Math.round((correct / total) * 100);
+                                percentStr = String(pct).padStart(2, '0');
+                                isPassed = pct >= 80;
                               }
                             }
-                            return (
-                              <tr key={i} className="hover:bg-slate-50/50 transition group">
-                                <td className="px-4 py-3 font-semibold text-slate-900">{h.name}</td>
-                                <td className="px-4 py-3 truncate max-w-[280px]" title={h.examTitle}>{h.examTitle}</td>
-                                <td className="px-4 py-3 text-slate-600 font-medium">{h.mode || 'Thi thử'}</td>
-                                <td className="px-4 py-3 font-mono text-slate-500">{h.time}</td>
-                                <td className="px-4 py-3 font-mono text-slate-500">{formatDuration(h.duration)}</td>
-                                <td className="px-4 py-3 font-mono text-right font-medium text-slate-500">{h.score}</td>
-                                <td className="px-4 py-3 font-mono text-center font-bold text-indigo-600">{percentStr}</td>
-                                <td className="px-4 py-3 text-center whitespace-nowrap">
-                                  {isPassed ? (
-                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                      ĐẠT
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-50 text-rose-700 border border-rose-200">
-                                      KHÔNG ĐẠT
-                                    </span>
-                                  )}
-                                </td>
-                                {userName === 'Admin-AMT' && (
-                                  <td className="px-4 py-3 text-center whitespace-nowrap w-12">
-                                    <button
-                                      onClick={async () => {
-                                        if (window.confirm(`Xác nhận xóa kết quả của học viên "${h.name}"?`)) {
-                                          try {
-                                            if (h.id) {
-                                              await deleteDoc(doc(db, 'history', h.id));
-                                            }
-                                          } catch (err) {
-                                            console.error('Error deleting submission record:', err);
-                                            alert('Lỗi khi xóa: ' + (err instanceof Error ? err.message : String(err)));
-                                          }
-                                        }
-                                      }}
-                                      className="opacity-0 group-hover:opacity-100 text-rose-500 hover:text-rose-700 p-1 rounded hover:bg-rose-50 transition duration-150 cursor-pointer inline-flex items-center justify-center align-middle"
-                                      title="Xóa dòng này"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
-                                  </td>
+                          }
+                          const isPracticeMode = (h.mode || '').toLowerCase().includes('ôn');
+                          return (
+                            <tr
+                              key={h.id || i}
+                              className={`transition-colors group ${
+                                isDarkMode ? 'hover:bg-white/[0.04]' : 'hover:bg-indigo-50/40'
+                              }`}
+                            >
+                              <td className={`px-4 py-3 font-bold whitespace-nowrap ${
+                                isDarkMode ? 'text-white' : 'text-slate-900'
+                              }`}>
+                                {h.name}
+                              </td>
+                              <td className="px-4 py-3 truncate max-w-[280px]" title={h.examTitle}>
+                                {h.examTitle}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                  isPracticeMode
+                                    ? isDarkMode
+                                      ? 'bg-sky-500/10 text-sky-300 border-sky-400/25'
+                                      : 'bg-sky-50 text-sky-700 border-sky-200'
+                                    : isDarkMode
+                                      ? 'bg-indigo-500/10 text-indigo-300 border-indigo-400/25'
+                                      : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                }`}>
+                                  {h.mode || 'Thi thử'}
+                                </span>
+                              </td>
+                              <td className={`px-4 py-3 font-mono tabular-nums whitespace-nowrap ${
+                                isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                              }`}>
+                                {h.time}
+                              </td>
+                              <td className={`px-4 py-3 font-mono tabular-nums whitespace-nowrap ${
+                                isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                              }`}>
+                                {formatDuration(h.duration)}
+                              </td>
+                              <td className={`px-4 py-3 font-mono tabular-nums text-right font-semibold whitespace-nowrap ${
+                                isDarkMode ? 'text-slate-300' : 'text-slate-600'
+                              }`}>
+                                {h.score}
+                              </td>
+                              <td className={`px-4 py-3 font-mono tabular-nums text-center font-extrabold whitespace-nowrap ${
+                                isPassed
+                                  ? isDarkMode ? 'text-emerald-400' : 'text-emerald-600'
+                                  : isDarkMode ? 'text-rose-400' : 'text-rose-600'
+                              }`}>
+                                {percentStr}%
+                              </td>
+                              <td className="px-4 py-3 text-center whitespace-nowrap">
+                                {isPassed ? (
+                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                                    isDarkMode
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  }`}>
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    ĐẠT
+                                  </span>
+                                ) : (
+                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                                    isDarkMode
+                                      ? 'bg-rose-500/15 text-rose-300 border-rose-400/30'
+                                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                                  }`}>
+                                    <XCircle className="w-3 h-3" />
+                                    KHÔNG ĐẠT
+                                  </span>
                                 )}
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div className="flex justify-end pt-2">
-                      <button
-                        onClick={handleExportData}
-                        className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow transition duration-150 cursor-pointer"
-                      >
-                        <Download className="w-4 h-4" />
-                        Xuất dữ liệu Excel
-                      </button>
-                    </div>
+                              </td>
+                              {userName === 'Admin-AMT' && (
+                                <td className="px-3 py-3 text-center whitespace-nowrap w-12">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (window.confirm(`Xác nhận xóa kết quả của học viên "${h.name}"?`)) {
+                                        try {
+                                          if (h.id) {
+                                            await deleteDoc(doc(db, 'history', h.id));
+                                          }
+                                        } catch (err) {
+                                          console.error('Error deleting submission record:', err);
+                                          alert('Lỗi khi xóa: ' + (err instanceof Error ? err.message : String(err)));
+                                        }
+                                      }
+                                    }}
+                                    className={`opacity-60 sm:opacity-0 group-hover:opacity-100 p-1.5 rounded-lg transition duration-150 cursor-pointer inline-flex items-center justify-center align-middle ${
+                                      isDarkMode
+                                        ? 'text-rose-400 hover:text-rose-300 hover:bg-rose-500/20'
+                                        : 'text-rose-500 hover:text-rose-700 hover:bg-rose-50'
+                                    }`}
+                                    title="Xóa dòng này"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </motion.div>
@@ -2459,29 +2762,41 @@ export default function App() {
           {phase === 'quiz' && (
             <motion.div
               key="quiz-screen"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              className="w-full flex-grow flex flex-col lg:flex-row gap-8 items-start"
+              transition={{ duration: 0.25 }}
+              className="w-full flex-grow flex flex-col lg:flex-row gap-6 lg:gap-7 items-start"
             >
               {/* Question container card (Left Side) */}
-              <div className={`flex-1 w-full rounded-2xl p-4 sm:p-5 lg:p-7 shadow-lg transition-colors duration-300 border ${
-                isDarkMode 
-                  ? 'bg-[#0f172a]/60 border-white/10 text-white backdrop-blur-xl' 
-                  : 'bg-white border-slate-100 text-slate-800'
+              <div className={`relative overflow-hidden flex-1 w-full rounded-3xl p-4 sm:p-6 lg:p-8 transition-colors duration-300 ${
+                isDarkMode
+                  ? 'glass-panel-dark text-white'
+                  : 'glass-panel-light text-slate-800'
               }`}>
-                
-                {/* Embedded Progress indicator */}
-                <div className={`w-full h-1.5 rounded-full overflow-hidden mb-4 md:hidden ${
-                  isDarkMode ? 'bg-white/10' : 'bg-slate-100'
+                {/* Top animated progress rail */}
+                <div className={`absolute inset-x-0 top-0 h-1 ${
+                  isDarkMode ? 'bg-white/10' : 'bg-slate-200/70'
                 }`}>
                   <motion.div
-                    className="bg-indigo-600 h-full rounded-full"
+                    className="h-full bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-400"
                     id="exam-progress-bar-fill"
                     initial={{ width: 0 }}
-                    animate={{ width: `${((currentIndex + 1) / examQuestions.length) * 100}%` }}
-                    transition={{ duration: 0.3 }}
+                    animate={{ width: `${examQuestions.length > 0 ? (answeredCount / examQuestions.length) * 100 : 0}%` }}
+                    transition={{ duration: 0.35 }}
                   />
+                </div>
+
+                {/* Compact mobile info strip */}
+                <div className={`flex md:hidden items-center justify-between text-xs mb-4 pb-3 border-b tabular-nums ${
+                  isDarkMode ? 'border-white/10 text-slate-300' : 'border-slate-200/70 text-slate-600'
+                }`}>
+                  <span className="font-bold">
+                    Câu <span className={`font-mono ${isDarkMode ? 'text-indigo-300' : 'text-indigo-600'}`}>{currentIndex + 1}</span>/{examQuestions.length}
+                  </span>
+                  <span className="font-semibold">
+                    Đã làm <span className={`font-mono font-bold ${isDarkMode ? 'text-emerald-400' : 'text-emerald-600'}`}>{answeredCount}</span>/{examQuestions.length}
+                  </span>
                 </div>
 
                 <QuizCard
@@ -2495,26 +2810,41 @@ export default function App() {
                 />
 
                 {/* Sub Navigation Panel */}
-                <div className={`flex flex-wrap items-center justify-between border-t pt-4 mt-5 gap-3 transition-colors ${
-                  isDarkMode ? 'border-white/10' : 'border-slate-100'
+                <div className={`flex flex-wrap items-center justify-between border-t pt-5 mt-6 gap-3 transition-colors ${
+                  isDarkMode ? 'border-white/10' : 'border-slate-200/80'
                 }`}>
                   <button
+                    type="button"
                     onClick={handleSubmitQuiz}
-                    className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl transition shadow-lg shadow-red-100 hover:shadow-xl flex items-center justify-center gap-1.5 cursor-pointer text-sm"
+                    className="btn-shine px-5 py-2.5 sm:px-6 sm:py-3 bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold rounded-xl transition shadow-md shadow-rose-600/20 flex items-center justify-center gap-2 cursor-pointer text-sm active:scale-[0.98]"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    Nộp bài
+                    <span>Nộp bài</span>
                   </button>
 
-                  <div className="hidden sm:flex items-center gap-1 text-xs text-slate-400 font-mono">
-                    Đã hoàn thành <strong className={isDarkMode ? 'text-slate-200' : 'text-slate-700'}>{answeredCount}</strong>/{examQuestions.length} câu
+                  <div className={`hidden sm:flex items-center gap-2 text-xs font-medium tabular-nums ${
+                    isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}>
+                    <span>Đã hoàn thành</span>
+                    <span className={`font-mono font-extrabold px-2 py-0.5 rounded-md border ${
+                      isDarkMode
+                        ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    }`}>
+                      {answeredCount}/{examQuestions.length}
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <button
+                      type="button"
                       onClick={handlePrevious}
                       disabled={currentIndex === 0}
-                      className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-100 hover:shadow-xl flex items-center justify-center gap-1.5 cursor-pointer text-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
+                      className={`px-4 py-2.5 sm:px-5 sm:py-3 font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer text-sm border disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] ${
+                        isDarkMode
+                          ? 'bg-white/5 hover:bg-white/10 border-white/15 text-slate-200'
+                          : 'bg-slate-100 hover:bg-slate-200/80 border-slate-200 text-slate-700'
+                      }`}
                     >
                       <ChevronLeft className="w-4 h-4" />
                       <span>Câu trước</span>
@@ -2522,8 +2852,9 @@ export default function App() {
 
                     {currentIndex < examQuestions.length - 1 && (
                       <button
+                        type="button"
                         onClick={handleNext}
-                        className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-100 hover:shadow-xl flex items-center justify-center gap-1.5 cursor-pointer text-sm"
+                        className="btn-shine px-5 py-2.5 sm:px-6 sm:py-3 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold rounded-xl transition shadow-md shadow-indigo-600/25 flex items-center justify-center gap-1.5 cursor-pointer text-sm active:scale-[0.98]"
                       >
                         <span>Kế tiếp</span>
                         <ChevronRight className="w-4 h-4" />
@@ -2536,10 +2867,10 @@ export default function App() {
               {/* Sidebar Quick Jump - Question Grid Mapping (Right Side on desktop, mobile slide-over) */}
               <div
                 id="sidebar-jump-panel"
-                className={`fixed lg:relative top-0 right-0 h-full lg:h-auto z-50 lg:z-0 w-80 lg:w-72 border-l lg:border-l-0 lg:border-none p-5 lg:p-0 flex flex-col gap-5 transition-all duration-300 shadow-xl lg:shadow-none ${
-                  isDarkMode 
-                    ? 'bg-[#0f172a] lg:bg-transparent border-white/10' 
-                    : 'bg-white lg:bg-transparent border-slate-200'
+                className={`fixed lg:sticky lg:top-24 top-0 right-0 h-full lg:h-auto z-50 lg:z-0 w-80 lg:w-76 border-l lg:border-l-0 p-5 lg:p-0 flex flex-col gap-5 transition-transform duration-300 shadow-2xl lg:shadow-none ${
+                  isDarkMode
+                    ? 'bg-slate-950/95 lg:bg-transparent border-white/10 backdrop-blur-xl lg:backdrop-blur-none'
+                    : 'bg-white/95 lg:bg-transparent border-slate-200 backdrop-blur-xl lg:backdrop-blur-none'
                 } ${
                   sidebarOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
                 }`}
@@ -2548,13 +2879,16 @@ export default function App() {
                 <div className={`flex lg:hidden items-center justify-between border-b pb-4 ${
                   isDarkMode ? 'border-white/10' : 'border-slate-200'
                 }`}>
-                  <h3 className={`font-extrabold text-sm uppercase ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>Sơ đồ làm bài</h3>
+                  <h3 className={`font-extrabold text-sm uppercase tracking-wide ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+                    Sơ đồ làm bài
+                  </h3>
                   <button
+                    type="button"
                     onClick={() => setSidebarOpen(false)}
-                    className={`p-1.5 rounded-lg border ${
-                      isDarkMode 
-                        ? 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10' 
-                        : 'bg-slate-150 border-slate-200 text-slate-500 hover:bg-slate-200'
+                    className={`p-1.5 rounded-lg border cursor-pointer transition ${
+                      isDarkMode
+                        ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                        : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
                     <X className="w-4 h-4" />
@@ -2562,55 +2896,76 @@ export default function App() {
                 </div>
 
                 {/* Grid Navigation container */}
-                <div className={`transition-colors duration-300 rounded-2xl p-4 sm:p-5 shadow-lg border space-y-4 ${
-                  isDarkMode 
-                    ? 'bg-[#0f172a]/60 border-white/10 text-white backdrop-blur-xl' 
-                    : 'bg-white border-slate-100 text-slate-800'
+                <div className={`rounded-3xl p-4 sm:p-5 space-y-4 transition-colors duration-300 ${
+                  isDarkMode ? 'glass-panel-dark text-white' : 'glass-panel-light text-slate-800'
                 }`}>
                   <div className={`flex items-center justify-between border-b pb-3 ${
-                    isDarkMode ? 'border-white/5' : 'border-slate-50'
+                    isDarkMode ? 'border-white/10' : 'border-slate-200/80'
                   }`}>
-                    <h4 className="text-xs font-extrabold uppercase tracking-wide text-slate-400 flex items-center gap-2">
-                      <BookMarked className={`w-4 h-4 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`} />
+                    <h4 className={`text-xs font-extrabold uppercase tracking-wider flex items-center gap-2 ${
+                      isDarkMode ? 'text-slate-300' : 'text-slate-600'
+                    }`}>
+                      <BookMarked className={`w-4 h-4 ${isDarkMode ? 'text-sky-400' : 'text-indigo-600'}`} />
                       Danh sách {examQuestions.length} câu
                     </h4>
-                    <span className={`text-xs font-bold font-mono px-2.5 py-1 rounded-full ${
-                      isDarkMode ? 'text-indigo-300 bg-indigo-500/10' : 'text-indigo-700 bg-indigo-50'
+                    <span className={`text-xs font-extrabold font-mono tabular-nums px-2.5 py-0.5 rounded-md border ${
+                      isDarkMode
+                        ? 'text-indigo-300 bg-indigo-500/15 border-indigo-400/30'
+                        : 'text-indigo-700 bg-indigo-50 border-indigo-200'
                     }`}>
                       {answeredCount}/{examQuestions.length}
                     </span>
                   </div>
 
-                  <p className="text-[10px] text-slate-400 leading-normal font-medium">
-                    Nhấp vào số để chuyển câu hỏi nhanh. Màu xanh nhạt là câu hỏi bạn đã điền đáp án.
-                  </p>
+                  {/* Quick legend */}
+                  <div className={`flex items-center justify-between text-[10px] font-semibold px-0.5 ${
+                    isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-indigo-500 inline-block" />
+                      Đang chọn
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className={`w-2.5 h-2.5 rounded-sm border inline-block ${
+                        isDarkMode ? 'bg-emerald-500/30 border-emerald-400/60' : 'bg-emerald-100 border-emerald-400'
+                      }`} />
+                      Đã làm
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className={`w-2.5 h-2.5 rounded-sm border inline-block ${
+                        isDarkMode ? 'bg-white/5 border-white/20' : 'bg-white border-slate-300'
+                      }`} />
+                      Chưa làm
+                    </span>
+                  </div>
 
-                  <div className="grid grid-cols-5 gap-2 max-h-96 overflow-y-auto pr-1">
+                  <div className="grid grid-cols-5 gap-2 max-h-[22rem] overflow-y-auto custom-scrollbar pr-1">
                     {examQuestions.map((_, index) => {
                       const isOptionSelected = userAnswers[index] !== undefined && userAnswers[index] !== null;
                       const isCurrent = currentIndex === index;
 
-                      let cellClass = "w-full aspect-square rounded-xl flex items-center justify-center font-bold text-xs transition border cursor-pointer font-mono ";
+                      let cellClass = 'w-full aspect-square rounded-xl flex items-center justify-center font-bold text-xs transition border cursor-pointer font-mono tabular-nums ';
                       if (isCurrent) {
-                        cellClass += isDarkMode 
-                          ? "bg-indigo-500 border-indigo-500 text-white font-bold ring-4 ring-indigo-500/20 shadow-sm "
-                          : "bg-indigo-600 border-indigo-600 text-white font-bold ring-4 ring-indigo-100 shadow-sm ";
+                        cellClass += isDarkMode
+                          ? 'bg-gradient-to-br from-indigo-500 to-blue-600 border-indigo-400 text-white ring-2 ring-indigo-400/40 shadow-md shadow-indigo-500/25 '
+                          : 'bg-gradient-to-br from-indigo-600 to-blue-600 border-indigo-600 text-white ring-2 ring-indigo-200 shadow-md shadow-indigo-500/20 ';
                       } else if (isOptionSelected) {
                         cellClass += isDarkMode
-                          ? "bg-indigo-500/15 border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 "
-                          : "bg-indigo-50 border-indigo-100 text-indigo-700 hover:bg-indigo-100/50 ";
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/25 '
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100/80 ';
                       } else {
                         cellClass += isDarkMode
-                          ? "bg-white/[0.03] border-white/10 text-slate-400 hover:bg-white/10 hover:border-slate-400 "
-                          : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50 hover:border-slate-350 ";
+                          ? 'bg-white/[0.04] border-white/10 text-slate-400 hover:bg-white/10 hover:text-white '
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100 hover:border-slate-300 ';
                       }
 
                       return (
                         <button
                           key={index}
+                          type="button"
                           onClick={() => {
                             setCurrentIndex(index);
-                            setSidebarOpen(false); // close sidebar on mobile jump
+                            setSidebarOpen(false);
                           }}
                           className={cellClass}
                         >
@@ -2621,28 +2976,27 @@ export default function App() {
                   </div>
 
                   {/* Submission CTA directly inside the navigations panel */}
-                  <div className={`pt-3 border-t ${isDarkMode ? 'border-white/10' : 'border-slate-100'}`}>
+                  <div className={`pt-3 border-t ${isDarkMode ? 'border-white/10' : 'border-slate-200/80'}`}>
                     <button
+                      type="button"
                       onClick={handleSubmitQuiz}
-                      className={`w-full py-3 bg-red-600 hover:bg-red-700 text-white font-bold text-xs tracking-wider uppercase rounded-xl transition duration-150 text-center flex items-center justify-center gap-1.5 cursor-pointer ${
-                        isDarkMode ? '' : 'shadow-md shadow-red-50'
-                      }`}
+                      className="btn-shine w-full py-3 bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold text-xs tracking-wider uppercase rounded-xl transition duration-150 text-center flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-rose-600/20 active:scale-[0.98]"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Nộp bài kết quả
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Nộp bài kết quả</span>
                     </button>
                   </div>
                 </div>
               </div>
 
-            {/* Backdrop cover overlay on mobile */}
-            {phase === 'quiz' && sidebarOpen && (
-              <div
-                onClick={() => setSidebarOpen(false)}
-                className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs z-40 lg:hidden"
-              />
-            )}
-          </motion.div>
+              {/* Backdrop cover overlay on mobile */}
+              {phase === 'quiz' && sidebarOpen && (
+                <div
+                  onClick={() => setSidebarOpen(false)}
+                  className="fixed inset-0 bg-slate-950/45 backdrop-blur-xs z-40 lg:hidden"
+                />
+              )}
+            </motion.div>
           )}
 
           {/* Phase 3: Detailed Score review dashboard */}
@@ -2669,22 +3023,334 @@ export default function App() {
         </AnimatePresence>
       </main>
 
+      {/* Excel Export Date Range Modal */}
+      {showExportModal && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm"
+          onClick={() => setShowExportModal(false)}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={(e) => e.stopPropagation()}
+            className={`relative overflow-hidden w-full max-w-lg rounded-3xl p-6 sm:p-7 shadow-2xl border space-y-5 ${
+              isDarkMode
+                ? 'bg-slate-900/95 border-white/15 text-white'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            {/* Top emerald accent */}
+            <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-400 to-sky-500" />
+
+            {/* Modal Header */}
+            <div className={`flex items-start justify-between gap-3 pb-4 border-b ${
+              isDarkMode ? 'border-white/10' : 'border-slate-200/80'
+            }`}>
+              <div className="flex items-center gap-3">
+                <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
+                  isDarkMode
+                    ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                }`}>
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold tracking-tight">Xuất dữ liệu Excel</h3>
+                  <p className={`text-xs font-medium mt-0.5 ${
+                    isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}>
+                    Chọn khoảng thời gian cần xuất lịch sử nộp bài
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                className={`p-2 rounded-xl transition cursor-pointer ${
+                  isDarkMode
+                    ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Quick presets */}
+            <div className="space-y-2">
+              <span className={`text-[11px] font-extrabold uppercase tracking-wider ${
+                isDarkMode ? 'text-slate-400' : 'text-slate-500'
+              }`}>
+                Chọn nhanh
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {([
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'today', label: 'Hôm nay' },
+                  { id: '7days', label: '7 ngày qua' },
+                  { id: '30days', label: '30 ngày qua' },
+                  { id: 'thisMonth', label: 'Tháng này' }
+                ] as const).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyExportPreset(preset.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer active:scale-95 ${
+                      isDarkMode
+                        ? 'bg-white/5 hover:bg-emerald-500/20 border-white/10 hover:border-emerald-400/40 text-slate-200 hover:text-emerald-200'
+                        : 'bg-slate-50 hover:bg-emerald-50 border-slate-200 hover:border-emerald-300 text-slate-700 hover:text-emerald-700'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Explicit Date Pickers: Từ ngày ... tháng ... năm ... đến ngày ... tháng ... năm ... */}
+            <div className="space-y-3.5">
+              {/* START DATE */}
+              <div className={`p-4 rounded-2xl border space-y-2.5 ${
+                isDarkMode ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50/80 border-slate-200'
+              }`}>
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-500">
+                  <Calendar className="w-4 h-4" />
+                  <span>Từ ngày</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className={`block text-[10px] font-bold uppercase mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Ngày
+                    </label>
+                    <select
+                      value={Math.min(exportStartDay, getDaysInMonth(exportStartYear, exportStartMonth))}
+                      onChange={(e) => setExportStartDay(Number(e.target.value))}
+                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-bold font-mono border focus:outline-none focus:ring-2 focus:ring-emerald-500/40 cursor-pointer transition ${
+                        isDarkMode
+                          ? 'bg-slate-950/70 border-white/15 text-white'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {Array.from({ length: getDaysInMonth(exportStartYear, exportStartMonth) }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={d}>{String(d).padStart(2, '0')}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[10px] font-bold uppercase mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Tháng
+                    </label>
+                    <select
+                      value={exportStartMonth}
+                      onChange={(e) => {
+                        const m = Number(e.target.value);
+                        setExportStartMonth(m);
+                        const maxD = getDaysInMonth(exportStartYear, m);
+                        if (exportStartDay > maxD) setExportStartDay(maxD);
+                      }}
+                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-bold font-mono border focus:outline-none focus:ring-2 focus:ring-emerald-500/40 cursor-pointer transition ${
+                        isDarkMode
+                          ? 'bg-slate-950/70 border-white/15 text-white'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                        <option key={m} value={m}>Tháng {m}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[10px] font-bold uppercase mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Năm
+                    </label>
+                    <select
+                      value={exportStartYear}
+                      onChange={(e) => {
+                        const y = Number(e.target.value);
+                        setExportStartYear(y);
+                        const maxD = getDaysInMonth(y, exportStartMonth);
+                        if (exportStartDay > maxD) setExportStartDay(maxD);
+                      }}
+                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-bold font-mono border focus:outline-none focus:ring-2 focus:ring-emerald-500/40 cursor-pointer transition ${
+                        isDarkMode
+                          ? 'bg-slate-950/70 border-white/15 text-white'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {exportYearOptions.map((y) => (
+                        <option key={y} value={y}>{y}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* END DATE */}
+              <div className={`p-4 rounded-2xl border space-y-2.5 ${
+                isDarkMode ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50/80 border-slate-200'
+              }`}>
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-sky-500">
+                  <Calendar className="w-4 h-4" />
+                  <span>Đến ngày</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className={`block text-[10px] font-bold uppercase mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Ngày
+                    </label>
+                    <select
+                      value={Math.min(exportEndDay, getDaysInMonth(exportEndYear, exportEndMonth))}
+                      onChange={(e) => setExportEndDay(Number(e.target.value))}
+                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-bold font-mono border focus:outline-none focus:ring-2 focus:ring-sky-500/40 cursor-pointer transition ${
+                        isDarkMode
+                          ? 'bg-slate-950/70 border-white/15 text-white'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {Array.from({ length: getDaysInMonth(exportEndYear, exportEndMonth) }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={d}>{String(d).padStart(2, '0')}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[10px] font-bold uppercase mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Tháng
+                    </label>
+                    <select
+                      value={exportEndMonth}
+                      onChange={(e) => {
+                        const m = Number(e.target.value);
+                        setExportEndMonth(m);
+                        const maxD = getDaysInMonth(exportEndYear, m);
+                        if (exportEndDay > maxD) setExportEndDay(maxD);
+                      }}
+                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-bold font-mono border focus:outline-none focus:ring-2 focus:ring-sky-500/40 cursor-pointer transition ${
+                        isDarkMode
+                          ? 'bg-slate-950/70 border-white/15 text-white'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                        <option key={m} value={m}>Tháng {m}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[10px] font-bold uppercase mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Năm
+                    </label>
+                    <select
+                      value={exportEndYear}
+                      onChange={(e) => {
+                        const y = Number(e.target.value);
+                        setExportEndYear(y);
+                        const maxD = getDaysInMonth(y, exportEndMonth);
+                        if (exportEndDay > maxD) setExportEndDay(maxD);
+                      }}
+                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-bold font-mono border focus:outline-none focus:ring-2 focus:ring-sky-500/40 cursor-pointer transition ${
+                        isDarkMode
+                          ? 'bg-slate-950/70 border-white/15 text-white'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {exportYearOptions.map((y) => (
+                        <option key={y} value={y}>{y}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Live matched records summary / validation */}
+            {exportRangeInfo.isInvalidRange ? (
+              <div className={`flex items-center gap-2.5 p-3.5 rounded-xl border text-xs font-bold ${
+                isDarkMode
+                  ? 'bg-rose-500/15 border-rose-400/30 text-rose-300'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}>
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Ngày bắt đầu không được lớn hơn ngày kết thúc. Vui lòng chọn lại.</span>
+              </div>
+            ) : (
+              <div className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-xs ${
+                exportRangeInfo.filtered.length > 0
+                  ? isDarkMode
+                    ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-200'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : isDarkMode
+                    ? 'bg-amber-500/10 border-amber-400/25 text-amber-200'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}>
+                <span className="font-medium leading-snug">
+                  Từ <strong className="font-mono">{exportRangeInfo.startLabel}</strong> đến{' '}
+                  <strong className="font-mono">{exportRangeInfo.endLabel}</strong>
+                </span>
+                <span className="font-extrabold font-mono tabular-nums whitespace-nowrap shrink-0">
+                  {exportRangeInfo.filtered.length} bản ghi
+                </span>
+              </div>
+            )}
+
+            {/* Modal Footer */}
+            <div className={`flex items-center justify-end gap-2.5 pt-3 border-t ${
+              isDarkMode ? 'border-white/10' : 'border-slate-200/80'
+            }`}>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  isDarkMode
+                    ? 'bg-white/5 hover:bg-white/10 border-white/15 text-slate-300'
+                    : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                }`}
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmExportExcel}
+                disabled={exportRangeInfo.isInvalidRange || exportRangeInfo.filtered.length === 0}
+                className="btn-shine inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/25 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
+              >
+                <Download className="w-4 h-4" />
+                <span>Tải file Excel</span>
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
       {/* Upload/Custom Exam creation modal (Admin-AMT only) */}
       {showAddExamModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-6 sm:p-8 shadow-2xl max-w-xl w-full border border-slate-100 space-y-6 relative max-h-[90vh] overflow-y-auto"
+            className={`relative rounded-3xl p-6 sm:p-8 shadow-2xl max-w-xl w-full border space-y-6 max-h-[90vh] overflow-y-auto custom-scrollbar ${
+              isDarkMode
+                ? 'bg-slate-900/95 border-white/15 text-white'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
           >
             {/* Close button */}
             <button
+              type="button"
               onClick={() => {
                 setShowAddExamModal(false);
                 setShowExamNamingStep(false);
                 setErrorMsg('');
               }}
-              className="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-50 transition cursor-pointer"
+              className={`absolute top-4 right-4 p-2 rounded-full transition cursor-pointer ${
+                isDarkMode
+                  ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+              }`}
             >
               <X className="w-5 h-5" />
             </button>
@@ -2692,20 +3358,32 @@ export default function App() {
             {!showExamNamingStep ? (
               /* Step 1: Input text dán đề hoặc kéo tệp */
               <>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-indigo-600">
+                <div className="space-y-2 pr-8">
+                  <div className={`flex items-center gap-2 ${isDarkMode ? 'text-indigo-400' : 'text-indigo-600'}`}>
                     <Plus className="w-5 h-5" />
                     <h3 className="text-xl font-extrabold font-sans">Tạo kỳ thi tùy chỉnh mới</h3>
                   </div>
-                  <p className="text-xs text-slate-500 font-medium">
+                  <p className={`text-xs font-medium ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                     Nhập/Dán nội dung câu hỏi kèm danh sách đáp án tương ứng. Hệ thống sẽ tự động phân tích và tạo bài tập ngay.
                   </p>
                 </div>
 
                 {/* Formatted Guide Box */}
-                <div className="bg-amber-50/70 border border-amber-100 rounded-xl p-4 text-xs text-amber-900 space-y-2">
-                  <span className="font-extrabold uppercase tracking-wide text-[10px] text-amber-800">Quy chuẩn định dạng dữ liệu dán:</span>
-                  <pre className="font-mono text-[10px] leading-relaxed select-all bg-white/60 p-2 rounded-lg border border-amber-100/50">
+                <div className={`border rounded-2xl p-4 text-xs space-y-2 ${
+                  isDarkMode
+                    ? 'bg-amber-500/10 border-amber-400/25 text-amber-200'
+                    : 'bg-amber-50/80 border-amber-200/80 text-amber-900'
+                }`}>
+                  <span className={`font-extrabold uppercase tracking-wide text-[10px] ${
+                    isDarkMode ? 'text-amber-300' : 'text-amber-800'
+                  }`}>
+                    Quy chuẩn định dạng dữ liệu dán:
+                  </span>
+                  <pre className={`font-mono text-[10px] leading-relaxed select-all p-2.5 rounded-xl border ${
+                    isDarkMode
+                      ? 'bg-slate-950/60 border-amber-400/20 text-amber-100'
+                      : 'bg-white/80 border-amber-100 text-amber-950'
+                  }`}>
 {`Câu hỏi 1: Nội dung câu hỏi...
 A: Lựa chọn A
 B: Lựa chọn B
@@ -2721,19 +3399,31 @@ D: Lựa chọn D
 
                 {/* Main data input textarea */}
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-700 uppercase">Nội dung đề thi hoặc Đáp án</label>
+                  <label className={`block text-xs font-bold uppercase tracking-wider ${
+                    isDarkMode ? 'text-slate-300' : 'text-slate-700'
+                  }`}>
+                    Nội dung đề thi hoặc Đáp án
+                  </label>
                   <textarea
                     rows={12}
                     value={pasteText}
                     onChange={(e) => setPasteText(e.target.value)}
                     placeholder="Hãy dán nội dung đoạn câu hỏi và phần đáp án phía cuối vào đây..."
-                    className="w-full p-4 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 rounded-xl text-xs font-mono transition resize-none focus:outline-none"
+                    className={`w-full p-4 border rounded-2xl text-xs font-mono transition resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
+                      isDarkMode
+                        ? 'bg-slate-950/60 border-white/15 text-slate-100 placeholder:text-slate-500'
+                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400'
+                    }`}
                   />
                 </div>
 
                 {/* Errors display if any */}
                 {errorMsg && (
-                  <div className="flex items-center gap-2 text-rose-600 bg-rose-50 border border-rose-100 p-3 rounded-xl text-xs font-medium">
+                  <div className={`flex items-center gap-2 border p-3 rounded-xl text-xs font-medium ${
+                    isDarkMode
+                      ? 'text-rose-300 bg-rose-500/15 border-rose-400/30'
+                      : 'text-rose-600 bg-rose-50 border-rose-200'
+                  }`}>
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{errorMsg}</span>
                   </div>
@@ -2742,17 +3432,23 @@ D: Lựa chọn D
                 {/* Footer submit block */}
                 <div className="flex items-center justify-end gap-3 pt-2">
                   <button
+                    type="button"
                     onClick={() => {
                       setShowAddExamModal(false);
                       setErrorMsg('');
                     }}
-                    className="px-5 py-2.5 border border-slate-200 text-slate-500 hover:bg-slate-50 rounded-xl text-xs font-bold cursor-pointer transition"
+                    className={`px-5 py-2.5 border rounded-xl text-xs font-bold cursor-pointer transition ${
+                      isDarkMode
+                        ? 'border-white/15 text-slate-300 hover:bg-white/10'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
                   >
                     Hủy bỏ
                   </button>
                   <button
+                    type="button"
                     onClick={handleParseAndPromptExamName}
-                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer transition"
+                    className="btn-shine px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/20 cursor-pointer transition"
                   >
                     Tiếp tục phân tích đề
                   </button>
@@ -2761,55 +3457,91 @@ D: Lựa chọn D
             ) : (
               /* Step 2: Đặt tên cho bài kì thi */
               <>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-indigo-600">
+                <div className="space-y-2 pr-8">
+                  <div className={`flex items-center gap-2 ${isDarkMode ? 'text-indigo-400' : 'text-indigo-600'}`}>
                     <Sparkles className="w-5 h-5" />
                     <h3 className="text-xl font-extrabold font-sans">Đặt tên bài thi của bạn</h3>
                   </div>
-                  <p className="text-xs text-slate-500 font-medium">
-                    Hệ thống đã phân tích thành công <strong className="text-indigo-600">{parsedQuestions.length} câu hỏi</strong>. Hãy đặt một tên gợi nhớ cho đề này.
+                  <p className={`text-xs font-medium ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Hệ thống đã phân tích thành công{' '}
+                    <strong className={isDarkMode ? 'text-indigo-300' : 'text-indigo-600'}>
+                      {parsedQuestions.length} câu hỏi
+                    </strong>
+                    . Hãy đặt một tên gợi nhớ cho đề này.
                   </p>
                 </div>
 
                 <div className="space-y-4">
                   <div className="space-y-2">
-                    <label className="block text-xs font-bold text-slate-700 uppercase">Tên bài thi / Đề kỳ thi</label>
+                    <label className={`block text-xs font-bold uppercase tracking-wider ${
+                      isDarkMode ? 'text-slate-300' : 'text-slate-700'
+                    }`}>
+                      Tên bài thi / Đề kỳ thi
+                    </label>
                     <input
                       type="text"
                       value={customExamTitle}
                       onChange={(e) => setCustomExamTitle(e.target.value)}
                       placeholder="Ví dụ: Đề Ôn Tập Đợt 2 - Quy Trình Điều Độ"
-                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 rounded-xl text-sm font-semibold transition focus:outline-none"
+                      className={`w-full px-4 py-3 border rounded-xl text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
+                        isDarkMode
+                          ? 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400'
+                      }`}
                       autoFocus
                     />
                   </div>
 
                   {/* Summary of parsed sample */}
-                  <div className="bg-slate-50 border border-slate-100 rounded-xl p-4 space-y-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Xem thử câu hỏi 1:</span>
-                    <p className="text-xs font-bold text-slate-800 leading-normal line-clamp-2">{parsedQuestions[0]?.text}</p>
-                    <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-500 font-medium pt-1">
-                      <div>A: {parsedQuestions[0]?.options[0] || 'N/A'}</div>
-                      <div>B: {parsedQuestions[0]?.options[1] || 'N/A'}</div>
-                      <div>C: {parsedQuestions[0]?.options[2] || 'N/A'}</div>
-                      <div>D: {parsedQuestions[0]?.options[3] || 'N/A'}</div>
+                  <div className={`border rounded-2xl p-4 space-y-2 ${
+                    isDarkMode
+                      ? 'bg-white/[0.04] border-white/10'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                      Xem thử câu hỏi 1:
+                    </span>
+                    <p className={`text-xs font-bold leading-normal line-clamp-2 ${
+                      isDarkMode ? 'text-white' : 'text-slate-800'
+                    }`}>
+                      {parsedQuestions[0]?.question}
+                    </p>
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] font-medium pt-1 ${
+                      isDarkMode ? 'text-slate-300' : 'text-slate-600'
+                    }`}>
+                      <div>A: {parsedQuestions[0]?.options?.A || 'N/A'}</div>
+                      <div>B: {parsedQuestions[0]?.options?.B || 'N/A'}</div>
+                      <div>C: {parsedQuestions[0]?.options?.C || 'N/A'}</div>
+                      <div>D: {parsedQuestions[0]?.options?.D || 'N/A'}</div>
                     </div>
-                    <span className="inline-block mt-1 font-mono text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded font-extrabold">Đáp án đúng câu 1: {parsedQuestions[0]?.correctAnswer}</span>
+                    <span className={`inline-block mt-1 font-mono text-[10px] px-2 py-0.5 rounded font-extrabold border ${
+                      isDarkMode
+                        ? 'bg-indigo-500/15 border-indigo-400/30 text-indigo-300'
+                        : 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                    }`}>
+                      Đáp án đúng câu 1: {parsedQuestions[0]?.answer}
+                    </span>
                   </div>
                 </div>
 
                 {/* Action buttons footer */}
                 <div className="flex items-center justify-end gap-3 pt-2">
                   <button
+                    type="button"
                     onClick={() => setShowExamNamingStep(false)}
-                    className="px-5 py-2.5 border border-slate-200 text-slate-500 hover:bg-slate-50 rounded-xl text-xs font-bold cursor-pointer transition"
+                    className={`px-5 py-2.5 border rounded-xl text-xs font-bold cursor-pointer transition ${
+                      isDarkMode
+                        ? 'border-white/15 text-slate-300 hover:bg-white/10'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
                   >
                     Quay lại sửa đề
                   </button>
                   <button
+                    type="button"
                     onClick={handleFinalCreateExam}
                     disabled={!customExamTitle.trim()}
-                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="btn-shine px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/20 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     TẠO BÀI TẬP
                   </button>
@@ -2825,50 +3557,63 @@ D: Lựa chọn D
       </footer>
 
       {/* Visitor Counter Capsule */}
-      <div 
-        className={`fixed z-50 flex items-center select-none bg-white/95 backdrop-blur-md border border-slate-200/90 text-slate-600 hover:bg-white transition-all duration-300 cursor-pointer active:scale-95 ${
+      <div
+        className={`fixed z-50 flex items-center select-none backdrop-blur-md border transition-all duration-300 cursor-pointer active:scale-95 ${
+          isDarkMode
+            ? 'bg-slate-900/80 border-white/15 text-slate-300 hover:bg-slate-900'
+            : 'bg-white/90 border-slate-200/90 text-slate-600 hover:bg-white'
+        } ${
           phase === 'quiz'
-            ? 'bottom-1 left-1 px-2.5 py-0.5 rounded-lg gap-1.5 scale-90 opacity-60 hover:opacity-100 hover:scale-95 shadow-md'
-            : 'bottom-4 left-4 px-3 py-1.5 rounded-full gap-2 shadow-lg scale-[0.75] hover:scale-[0.80] origin-bottom-left'
+            ? 'bottom-1.5 left-1.5 px-2.5 py-0.5 rounded-lg gap-1.5 scale-90 opacity-65 hover:opacity-100 hover:scale-95 shadow-md'
+            : 'bottom-4 left-4 px-3 py-1.5 rounded-full gap-2 shadow-lg scale-[0.78] hover:scale-[0.84] origin-bottom-left'
         }`}
       >
-        <Eye className={`text-slate-600 ${phase === 'quiz' ? 'w-4 h-4' : 'w-5 h-5'}`} />
+        <Eye className={`${phase === 'quiz' ? 'w-4 h-4' : 'w-5 h-5'} ${isDarkMode ? 'text-sky-400' : 'text-indigo-500'}`} />
         {visitorCount === null ? (
-          <div className={`animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600 ${phase === 'quiz' ? 'w-3 h-3' : 'w-4 h-4'}`} />
+          <div className={`animate-spin rounded-full border-2 border-t-indigo-500 ${
+            isDarkMode ? 'border-white/15' : 'border-slate-300'
+          } ${phase === 'quiz' ? 'w-3 h-3' : 'w-4 h-4'}`} />
         ) : (
-          <span className={`font-semibold font-mono text-slate-800 ${phase === 'quiz' ? 'text-xs' : 'text-sm'}`}>
+          <span className={`font-bold font-mono tabular-nums ${
+            isDarkMode ? 'text-white' : 'text-slate-800'
+          } ${phase === 'quiz' ? 'text-xs' : 'text-sm'}`}>
             {visitorCount}
           </span>
         )}
       </div>
 
       {/* Dev Sticky Badge Capsule */}
-      <div 
+      <div
         onClick={() => setShowLogoModal(true)}
-        className={`fixed z-50 flex items-center select-none bg-white/95 backdrop-blur-md border border-slate-200/90 text-slate-600 hover:bg-white transition-all duration-300 cursor-pointer active:scale-95 ${
+        className={`fixed z-50 flex items-center select-none backdrop-blur-md border transition-all duration-300 cursor-pointer active:scale-95 ${
+          isDarkMode
+            ? 'bg-slate-900/80 border-white/15 text-slate-300 hover:bg-slate-900'
+            : 'bg-white/90 border-slate-200/90 text-slate-600 hover:bg-white'
+        } ${
           phase === 'quiz'
-            ? 'bottom-1 right-1 px-2 py-0.5 rounded-lg gap-1 scale-90 opacity-60 hover:opacity-100 hover:scale-95 shadow-md'
-            : 'bottom-4 right-4 px-3 py-1.5 rounded-full gap-2 shadow-lg scale-[0.75] hover:scale-[0.80] origin-bottom-right'
+            ? 'bottom-1.5 right-1.5 px-2 py-0.5 rounded-lg gap-1 scale-90 opacity-65 hover:opacity-100 hover:scale-95 shadow-md'
+            : 'bottom-4 right-4 px-3 py-1.5 rounded-full gap-2 shadow-lg scale-[0.78] hover:scale-[0.84] origin-bottom-right'
         }`}
       >
         {phase !== 'quiz' && (
-          <span className="text-[11px] font-semibold text-slate-500">Dev:</span>
+          <span className={`text-[11px] font-semibold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Dev:</span>
         )}
-        <span className={`font-handwritten font-bold text-slate-800 tracking-normal leading-none ${
-          phase === 'quiz' ? 'text-sm mb-0' : 'text-lg mb-0.5'
-        }`}>
+        <span className={`font-handwritten font-bold tracking-normal leading-none ${
+          isDarkMode ? 'text-white' : 'text-slate-800'
+        } ${phase === 'quiz' ? 'text-sm mb-0' : 'text-lg mb-0.5'}`}>
           Đoàn Trọng Anh
         </span>
-        <div className={`rounded-full overflow-hidden border border-slate-200 shadow-xs bg-slate-50 shrink-0 ${
-          phase === 'quiz' ? 'w-4 h-4' : 'w-6 h-6 ml-0.5'
-        }`}>
+        <div className={`relative rounded-full overflow-hidden border shadow-xs shrink-0 flex items-center justify-center bg-gradient-to-br from-indigo-500 to-sky-500 text-white font-bold text-[8px] ${
+          isDarkMode ? 'border-white/20' : 'border-slate-200'
+        } ${phase === 'quiz' ? 'w-4 h-4' : 'w-6 h-6 ml-0.5'}`}>
+          <span>DA</span>
           <img
             src={logoImg}
             alt="Dev Avatar"
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
+            className="absolute inset-0 w-full h-full object-cover"
             onError={(e) => {
-              (e.target as HTMLImageElement).src = "https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=150&h=150&q=80";
+              e.currentTarget.style.display = 'none';
             }}
           />
         </div>
@@ -2876,70 +3621,106 @@ D: Lựa chọn D
 
       {/* Logo Lightbox Modal */}
       {showLogoModal && (
-        <div 
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[100] flex items-center justify-center p-4 transition-all duration-300 animate-in fade-in"
+        <div
+          className="fixed inset-0 bg-slate-950/70 backdrop-blur-md z-[100] flex items-center justify-center p-4 transition-all duration-300"
           onClick={() => setShowLogoModal(false)}
         >
-          <div 
-            className="relative max-w-sm w-full bg-white rounded-3xl p-6 shadow-2xl flex flex-col items-center gap-4 animate-in zoom-in-95 duration-200"
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className={`relative max-w-sm w-full rounded-3xl p-6 shadow-2xl border flex flex-col items-center gap-4 ${
+              isDarkMode
+                ? 'bg-slate-900 border-white/15 text-white'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Close Button */}
-            <button 
+            <button
+              type="button"
               onClick={() => setShowLogoModal(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 bg-slate-100 hover:bg-slate-200 p-2 rounded-full transition-all cursor-pointer"
+              className={`absolute top-4 right-4 p-2 rounded-full transition-all cursor-pointer ${
+                isDarkMode
+                  ? 'text-slate-400 hover:text-white bg-white/10 hover:bg-white/20'
+                  : 'text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200'
+              }`}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <X className="w-4 h-4" />
             </button>
-            
+
             {/* Logo Image */}
-            <div className="w-64 h-64 rounded-2xl overflow-hidden border border-slate-100 shadow-md bg-slate-50 mt-4">
+            <div className={`relative w-64 h-64 rounded-2xl overflow-hidden border shadow-md mt-4 flex items-center justify-center bg-gradient-to-br from-indigo-600 to-sky-500 text-white font-extrabold text-5xl ${
+              isDarkMode ? 'border-white/15' : 'border-slate-100'
+            }`}>
+              <span>DA</span>
               <img
                 src={logoImg}
                 alt="Logo Full"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className="absolute inset-0 w-full h-full object-cover"
                 onError={(e) => {
-                  (e.target as HTMLImageElement).src = "https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=400&h=400&q=80";
+                  e.currentTarget.style.display = 'none';
                 }}
               />
             </div>
-            
+
             {/* Caption */}
             <div className="text-center space-y-1">
-              <h4 className="font-handwritten font-bold text-slate-800 text-3xl tracking-normal">
+              <h4 className={`font-handwritten font-bold text-3xl tracking-normal ${
+                isDarkMode ? 'text-white' : 'text-slate-800'
+              }`}>
                 Đoàn Trọng Anh
               </h4>
               <p className="text-xs text-slate-400 font-bold uppercase tracking-widest">
-                Creator & Developer
+                Creator &amp; Developer
               </p>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Admin Add User Modal */}
       {showAddUserModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className={`w-full max-w-lg rounded-3xl p-6 shadow-2xl transition-all border ${
-            isDarkMode ? 'bg-[#0f172a] border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
-          }`}>
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm"
+          onClick={() => setShowAddUserModal(false)}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            onClick={(e) => e.stopPropagation()}
+            className={`relative overflow-hidden w-full max-w-lg rounded-3xl p-6 shadow-2xl border ${
+              isDarkMode ? 'bg-slate-900/95 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            {/* Top accent bar */}
+            <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-400 to-indigo-500" />
+
             {/* Modal Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-5">
+            <div className={`flex items-center justify-between pb-4 border-b mb-5 ${
+              isDarkMode ? 'border-white/10' : 'border-slate-200/80'
+            }`}>
               <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400">
+                <div className={`p-2.5 rounded-xl border ${
+                  isDarkMode
+                    ? 'bg-emerald-500/15 border-emerald-400/25 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                }`}>
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-extrabold">Quản lý & Kiểm duyệt tài khoản</h3>
-                  <p className="text-xs text-slate-400 font-medium">Cấu hình chế độ truy cập và danh sách User được phép</p>
+                  <h3 className="text-lg font-extrabold tracking-tight">Quản lý &amp; Kiểm duyệt tài khoản</h3>
+                  <p className={`text-xs font-medium ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Cấu hình chế độ truy cập và danh sách User được phép
+                  </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowAddUserModal(false)}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  isDarkMode ? 'hover:bg-white/10 text-slate-400 hover:text-white' : 'hover:bg-slate-100 text-slate-400 hover:text-slate-700'
+                }`}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2947,41 +3728,45 @@ D: Lựa chọn D
 
             {/* Toggle Control for Account Verification / Moderation */}
             <div className={`p-4 rounded-2xl border mb-5 flex items-center justify-between gap-4 transition-all ${
-              isDarkMode ? 'bg-white/5 border-white/10' : 'bg-slate-50 border-slate-200'
+              isDarkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-50 border-slate-200'
             }`}>
               <div className="flex items-center gap-3">
                 <div className={`p-2.5 rounded-xl shrink-0 ${
-                  requireUserValidation ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-500'
+                  requireUserValidation ? 'bg-emerald-500/20 text-emerald-500' : 'bg-amber-500/20 text-amber-500'
                 }`}>
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-extrabold flex items-center gap-2">
+                  <h4 className="text-sm font-extrabold flex items-center gap-2 flex-wrap">
                     Kiểm duyệt tài khoản
-                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold uppercase ${
-                      requireUserValidation 
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
-                        : 'bg-amber-500/20 text-amber-500 border border-amber-500/30'
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold uppercase border ${
+                      requireUserValidation
+                        ? isDarkMode
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : isDarkMode
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
                     }`}>
                       {requireUserValidation ? 'Đang Bật' : 'Đang Tắt'}
                     </span>
                   </h4>
-                  <p className="text-xs text-slate-400 mt-0.5 leading-snug">
-                    {requireUserValidation 
-                      ? 'BẬT: Chỉ những User có tên trong danh sách mới được phép truy cập vào làm bài.' 
+                  <p className={`text-xs mt-0.5 leading-snug ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {requireUserValidation
+                      ? 'BẬT: Chỉ những User có tên trong danh sách mới được phép truy cập vào làm bài.'
                       : 'TẮT: Cho phép tất cả mọi người tự do nhập tên và truy cập vào làm bài.'}
                   </p>
                 </div>
               </div>
 
-              {/* iOS style Toggle Switch */}
+              {/* Toggle Switch */}
               <button
                 type="button"
                 onClick={() => handleToggleUserValidation(!requireUserValidation)}
                 className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                  requireUserValidation ? 'bg-emerald-500' : 'bg-slate-400'
+                  requireUserValidation ? 'bg-emerald-500' : isDarkMode ? 'bg-slate-600' : 'bg-slate-300'
                 }`}
-                title={requireUserValidation ? "Bấm để TẮT kiểm duyệt" : "Bấm để BẬT kiểm duyệt"}
+                title={requireUserValidation ? 'Bấm để TẮT kiểm duyệt' : 'Bấm để BẬT kiểm duyệt'}
               >
                 <span
                   className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
@@ -2994,7 +3779,9 @@ D: Lựa chọn D
             {/* Input Area */}
             <div className="space-y-4 mb-6">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                <label className={`block text-xs font-bold uppercase tracking-wider mb-1.5 ${
+                  isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}>
                   Tên / Mã tài khoản mới
                 </label>
                 <div className="flex gap-2">
@@ -3007,15 +3794,16 @@ D: Lựa chọn D
                     }}
                     onKeyDown={(e) => { if (e.key === 'Enter') handleAddUserAccount(); }}
                     placeholder="Ví dụ: 25_Nguyễn Văn A hoặc A001234"
-                    className={`flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition focus:outline-none border ${
-                      isDarkMode 
-                        ? 'bg-white/5 border-white/15 focus:border-emerald-500 text-white placeholder:text-slate-500' 
+                    className={`flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 border ${
+                      isDarkMode
+                        ? 'bg-white/5 border-white/15 focus:border-emerald-500 text-white placeholder:text-slate-500'
                         : 'bg-slate-50 border-slate-200 focus:border-emerald-600 text-slate-900 placeholder:text-slate-400'
                     }`}
                   />
                   <button
+                    type="button"
                     onClick={handleAddUserAccount}
-                    className="px-5 py-3 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition flex items-center gap-2 cursor-pointer shrink-0"
+                    className="btn-shine px-5 py-3 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition flex items-center gap-2 cursor-pointer shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                     Thêm
@@ -3032,7 +3820,9 @@ D: Lựa chọn D
               {/* Whitelist Display */}
               <div className="pt-2">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  <span className={`text-xs font-bold uppercase tracking-wider tabular-nums ${
+                    isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}>
                     Danh sách hiện tại ({allowedUsers.length} tài khoản)
                   </span>
                 </div>
@@ -3041,22 +3831,22 @@ D: Lựa chọn D
                   value={userFilterText}
                   onChange={(e) => setUserFilterText(e.target.value)}
                   placeholder="Tìm kiếm tài khoản..."
-                  className={`w-full px-3 py-2 rounded-lg text-xs font-medium border mb-3 focus:outline-none ${
-                    isDarkMode 
-                      ? 'bg-white/5 border-white/10 text-white placeholder:text-slate-500' 
+                  className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border mb-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${
+                    isDarkMode
+                      ? 'bg-white/5 border-white/10 text-white placeholder:text-slate-500'
                       : 'bg-slate-50 border-slate-200 text-slate-800 placeholder:text-slate-400'
                   }`}
                 />
-                <div className={`max-h-56 overflow-y-auto rounded-xl p-2 border space-y-1 ${
-                  isDarkMode ? 'bg-black/20 border-white/10' : 'bg-slate-50 border-slate-200'
+                <div className={`max-h-56 overflow-y-auto custom-scrollbar rounded-2xl p-2 border space-y-1 ${
+                  isDarkMode ? 'bg-slate-950/40 border-white/10' : 'bg-slate-50 border-slate-200'
                 }`}>
                   {allowedUsers
                     .filter(u => u.toLowerCase().includes(userFilterText.toLowerCase()))
                     .map((u, idx) => (
                       <div
                         key={idx}
-                        className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between gap-2 transition ${
-                          isDarkMode ? 'bg-white/5 text-slate-200 hover:bg-white/10' : 'bg-white text-slate-800 border border-slate-100 hover:bg-slate-100'
+                        className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition ${
+                          isDarkMode ? 'bg-white/[0.04] text-slate-200 hover:bg-white/10' : 'bg-white text-slate-800 border border-slate-100 hover:bg-slate-100/80'
                         }`}
                       >
                         {editingUser === u ? (
@@ -3072,6 +3862,7 @@ D: Lựa chọn D
                               autoFocus
                             />
                             <button
+                              type="button"
                               onClick={() => handleSaveEditUser(u)}
                               className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer shrink-0"
                               title="Lưu thay đổi"
@@ -3079,8 +3870,11 @@ D: Lựa chọn D
                               <Check className="w-3.5 h-3.5" />
                             </button>
                             <button
+                              type="button"
                               onClick={() => { setEditingUser(null); setEditUserValue(''); }}
-                              className="p-1.5 rounded-md bg-slate-500/20 hover:bg-slate-500/30 text-slate-400 hover:text-white transition cursor-pointer shrink-0"
+                              className={`p-1.5 rounded-md transition cursor-pointer shrink-0 ${
+                                isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-slate-200' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                              }`}
                               title="Hủy"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -3094,10 +3888,17 @@ D: Lựa chọn D
                             </span>
                             <div className="flex items-center gap-1.5 shrink-0">
                               {u === 'Admin-AMT' ? (
-                                <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-md uppercase font-extrabold">Admin</span>
+                                <span className={`text-[10px] px-2 py-0.5 rounded-md uppercase font-extrabold border ${
+                                  isDarkMode
+                                    ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30'
+                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                }`}>
+                                  Admin
+                                </span>
                               ) : (
                                 <>
                                   <button
+                                    type="button"
                                     onClick={() => { setEditingUser(u); setEditUserValue(u); }}
                                     className="p-1 rounded-md hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-400 transition cursor-pointer"
                                     title="Đổi tên tài khoản"
@@ -3105,6 +3906,7 @@ D: Lựa chọn D
                                     <Pencil className="w-3.5 h-3.5" />
                                   </button>
                                   <button
+                                    type="button"
                                     onClick={() => handleDeleteUser(u)}
                                     className="p-1 rounded-md hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition cursor-pointer"
                                     title="Xóa tài khoản khỏi danh sách"
@@ -3126,48 +3928,63 @@ D: Lựa chọn D
             </div>
 
             {/* Modal Footer */}
-            <div className="flex justify-end pt-3 border-t border-white/10">
+            <div className={`flex justify-end pt-3 border-t ${
+              isDarkMode ? 'border-white/10' : 'border-slate-200/80'
+            }`}>
               <button
+                type="button"
                 onClick={() => setShowAddUserModal(false)}
-                className={`px-5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                  isDarkMode ? 'bg-white/10 hover:bg-white/15 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                className={`px-5 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  isDarkMode ? 'bg-white/10 hover:bg-white/15 border-white/10 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
                 }`}
               >
                 Đóng
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Confirmation Dialog Modal */}
       {confirmModal.isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-fadeIn">
-          <div className={`w-full max-w-md p-6 rounded-2xl shadow-2xl border ${
-            isDarkMode ? 'bg-slate-900 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
-          }`}>
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className={`w-full max-w-md p-6 rounded-3xl shadow-2xl border ${
+              isDarkMode ? 'bg-slate-900 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
             <div className="flex items-start gap-3.5 mb-4">
-              <div className="p-3 rounded-xl bg-amber-500/20 text-amber-500 shrink-0 mt-0.5">
+              <div className={`p-3 rounded-2xl border shrink-0 mt-0.5 ${
+                isDarkMode
+                  ? 'bg-amber-500/15 border-amber-400/30 text-amber-300'
+                  : 'bg-amber-50 border-amber-200 text-amber-600'
+              }`}>
                 <AlertCircle className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-extrabold">{confirmModal.title || "Xác nhận thực hiện"}</h3>
-                <p className="text-xs text-slate-400 font-medium">Bạn có chắc chắn muốn thực hiện thay đổi này không?</p>
+                <h3 className="text-base font-extrabold">{confirmModal.title || 'Xác nhận thực hiện'}</h3>
+                <p className={`text-xs font-medium mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Bạn có chắc chắn muốn thực hiện thay đổi này không?
+                </p>
               </div>
             </div>
 
-            <p className={`text-xs sm:text-sm font-medium mb-6 leading-relaxed p-3 rounded-xl border ${
+            <p className={`text-xs sm:text-sm font-medium mb-6 leading-relaxed p-3.5 rounded-2xl border ${
               isDarkMode ? 'bg-white/5 border-white/10 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
             }`}>
               {confirmModal.message}
             </p>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">
+            <div className={`flex items-center justify-end gap-3 pt-3 border-t ${
+              isDarkMode ? 'border-white/10' : 'border-slate-200/80'
+            }`}>
               <button
                 type="button"
                 onClick={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                  isDarkMode ? 'bg-white/10 hover:bg-white/15 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  isDarkMode ? 'bg-white/10 hover:bg-white/15 border-white/10 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
                 }`}
               >
                 Hủy bỏ
@@ -3175,13 +3992,13 @@ D: Lựa chọn D
               <button
                 type="button"
                 onClick={confirmModal.onConfirm}
-                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 transition cursor-pointer flex items-center gap-1.5"
+                className="btn-shine px-5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/20 transition cursor-pointer flex items-center gap-1.5"
               >
                 <Check className="w-4 h-4" />
                 Đồng ý thay đổi
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
