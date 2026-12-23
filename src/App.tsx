@@ -2614,16 +2614,16 @@ export default function App() {
                         isDarkMode ? 'bg-white/[0.04] text-slate-400' : 'bg-slate-50 text-slate-500'
                       }`}>
                         <tr>
-                          <th className="px-4 py-3.5 min-w-[140px]">Tên học viên</th>
-                          <th className="px-4 py-3.5 min-w-[220px]">Kỳ thi đã thi</th>
-                          <th className="px-4 py-3.5 min-w-[120px]">Chế độ làm bài</th>
-                          <th className="px-4 py-3.5 min-w-[145px]">Ngày giờ nộp bài</th>
-                          <th className="px-4 py-3.5 min-w-[120px]">Thời gian làm bài</th>
-                          <th className="px-4 py-3.5 text-right min-w-[80px]">Kết quả</th>
-                          <th className="px-4 py-3.5 text-center min-w-[72px]">Điểm</th>
-                          <th className="px-4 py-3.5 text-center min-w-[116px]">Đánh giá</th>
+                          <th className="px-3 py-3.5 min-w-[125px]">Tên học viên</th>
+                          <th className="px-3 py-3.5 min-w-[180px]">Kỳ thi đã thi</th>
+                          <th className="px-2.5 py-3.5 whitespace-nowrap">Chế độ làm bài</th>
+                          <th className="px-2.5 py-3.5 whitespace-nowrap">Ngày giờ nộp bài</th>
+                          <th className="px-1.5 py-3.5 w-[84px] text-center leading-tight tracking-normal">Thời gian làm bài</th>
+                          <th className="px-1.5 py-3.5 w-[66px] text-center whitespace-nowrap tracking-normal">Kết quả</th>
+                          <th className="px-2 py-3.5 text-center w-[58px] whitespace-nowrap">Điểm</th>
+                          <th className="px-2 py-3.5 text-center w-[98px] whitespace-nowrap">Đánh giá</th>
                           {userName === 'Admin-AMT' && (
-                            <th className="w-12 px-3 py-3.5"></th>
+                            <th className="w-10 px-1.5 py-3.5 text-center"></th>
                           )}
                         </tr>
                       </thead>
@@ -2653,15 +2653,15 @@ export default function App() {
                                 isDarkMode ? 'hover:bg-white/[0.04]' : 'hover:bg-indigo-50/40'
                               }`}
                             >
-                              <td className={`px-4 py-3 font-bold whitespace-nowrap ${
+                              <td className={`px-3 py-3 font-bold whitespace-nowrap ${
                                 isDarkMode ? 'text-white' : 'text-slate-900'
                               }`}>
                                 {h.name}
                               </td>
-                              <td className="px-4 py-3 truncate max-w-[280px]" title={h.examTitle}>
+                              <td className="px-3 py-3 truncate max-w-[240px]" title={h.examTitle}>
                                 {h.examTitle}
                               </td>
-                              <td className="px-4 py-3 whitespace-nowrap">
+                              <td className="px-2.5 py-3 whitespace-nowrap">
                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
                                   isPracticeMode
                                     ? isDarkMode
@@ -2674,29 +2674,29 @@ export default function App() {
                                   {h.mode || 'Thi thử'}
                                 </span>
                               </td>
-                              <td className={`px-4 py-3 font-mono tabular-nums whitespace-nowrap ${
+                              <td className={`px-2.5 py-3 font-mono tabular-nums whitespace-nowrap ${
                                 isDarkMode ? 'text-slate-400' : 'text-slate-500'
                               }`}>
                                 {h.time}
                               </td>
-                              <td className={`px-4 py-3 font-mono tabular-nums whitespace-nowrap ${
+                              <td className={`px-1.5 py-3 w-[84px] text-center font-mono tabular-nums whitespace-nowrap ${
                                 isDarkMode ? 'text-slate-400' : 'text-slate-500'
                               }`}>
                                 {formatDuration(h.duration)}
                               </td>
-                              <td className={`px-4 py-3 font-mono tabular-nums text-right font-semibold whitespace-nowrap ${
+                              <td className={`px-1.5 py-3 w-[66px] font-mono tabular-nums text-center font-semibold whitespace-nowrap ${
                                 isDarkMode ? 'text-slate-300' : 'text-slate-600'
                               }`}>
                                 {h.score}
                               </td>
-                              <td className={`px-4 py-3 font-mono tabular-nums text-center font-extrabold whitespace-nowrap ${
+                              <td className={`px-2 py-3 w-[58px] font-mono tabular-nums text-center font-extrabold whitespace-nowrap ${
                                 isPassed
                                   ? isDarkMode ? 'text-emerald-400' : 'text-emerald-600'
                                   : isDarkMode ? 'text-rose-400' : 'text-rose-600'
                               }`}>
                                 {percentStr}%
                               </td>
-                              <td className="px-4 py-3 text-center whitespace-nowrap">
+                              <td className="px-2 py-3 w-[98px] text-center whitespace-nowrap">
                                 {isPassed ? (
                                   <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
                                     isDarkMode
@@ -2718,7 +2718,7 @@ export default function App() {
                                 )}
                               </td>
                               {userName === 'Admin-AMT' && (
-                                <td className="px-3 py-3 text-center whitespace-nowrap w-12">
+                                <td className="px-1.5 py-3 text-center whitespace-nowrap w-10">
                                   <button
                                     type="button"
                                     onClick={async () => {
@@ -2733,7 +2733,7 @@ export default function App() {
                                         }
                                       }
                                     }}
-                                    className={`opacity-60 sm:opacity-0 group-hover:opacity-100 p-1.5 rounded-lg transition duration-150 cursor-pointer inline-flex items-center justify-center align-middle ${
+                                    className={`opacity-75 hover:opacity-100 p-1.5 rounded-lg transition duration-150 cursor-pointer inline-flex items-center justify-center align-middle ${
                                       isDarkMode
                                         ? 'text-rose-400 hover:text-rose-300 hover:bg-rose-500/20'
                                         : 'text-rose-500 hover:text-rose-700 hover:bg-rose-50'
